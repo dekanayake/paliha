@@ -1,0 +1,4 @@
+project_id = "my-gcp-project"
+admin_cidr = "203.0.113.4/32"   # your public IP: curl -s https://ifconfig.me
+# billing_account_id = "012345-6789AB-CDEF01"   # optional budget alert
+# budget_usd         = 80

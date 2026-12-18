@@ -1,0 +1,2 @@
+# k3s keeps containerd's state under /run/k3s, not /run/containerd.
+containerdTasks: /run/k3s/containerd/io.containerd.runtime.v2.task

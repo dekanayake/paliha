@@ -1,0 +1,59 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: behaviorprofiles.shield.local
+spec:
+  group: shield.local
+  scope: Namespaced
+  names:
+    kind: BehaviorProfile
+    plural: behaviorprofiles
+    singular: behaviorprofile
+    shortNames: [bp]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - {name: Workload, type: string, jsonPath: .spec.workload.name}
+        - {name: Mode, type: string, jsonPath: .spec.mode}
+        - {name: Canary, type: boolean, jsonPath: .spec.canary}
+        - {name: Programs, type: integer, jsonPath: .spec.learning.programs}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [mode, podSelector]
+              properties:
+                workload:
+                  type: object
+                  properties:
+                    kind: {type: string}
+                    name: {type: string}
+                mode: {type: string, enum: ["off", learn, watch, block]}
+                canary: {type: boolean, description: "With mode block, only the first pod blocks; the rest watch."}
+                capture: {type: boolean, description: "Attack recorder: capture the first 4 KB of each inbound socket read (redacted on the node) and attach the pod's recent events and requests to violations as AttackRecords."}
+                decoys: {type: array, maxItems: 32, items: {type: string, maxLength: 255}, description: "Decoy files (absolute paths in the container, e.g. fake credentials). Any open is reported as a decoy-opened violation in every mode, never refused."}
+                autoQuarantine: {type: boolean, description: "Quarantine a pod as soon as it opens a decoy."}
+                podSelector:
+                  type: object
+                  properties:
+                    matchLabels: {type: object, additionalProperties: {type: string}}
+                exec: {type: array, items: {type: string}, description: "Programs (paths as executed) the workload may run."}
+                connect: {type: array, items: {type: string}, description: "Destinations ip:port the workload may connect to (loopback always allowed)."}
+                write: {type: array, items: {type: string}, description: "Directories (ending in /) the workload may open files for writing in (/dev, /proc, /sys always allowed)."}
+                excluded: {type: array, items: {type: string}, description: "kind:value entries never learned, e.g. exec:/bin/cat seen during an attack."}
+                learning:
+                  type: object
+                  properties:
+                    since: {type: string, format: date-time}
+                    updated: {type: string, format: date-time}
+                    programs: {type: integer}
+                approval:
+                  type: object
+                  properties:
+                    mode: {type: string}
+                    at: {type: string, format: date-time}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: shield-agent
+description: eBPF node agent for the Kubernetes runtime shield (Phase 0 — exec events tagged with pods)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

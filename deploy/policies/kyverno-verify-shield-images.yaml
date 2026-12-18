@@ -1,0 +1,33 @@
+# Admission control for signed shield images (needs Kyverno installed).
+# Pods in shield-system may only run shield images whose cosign signature
+# verifies with the key from deploy/scripts/sign-images.sh. Replace the
+# registry and paste .secrets/cosign/cosign.pub below.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-shield-images
+spec:
+  validationFailureAction: Enforce
+  webhookTimeoutSeconds: 30
+  rules:
+    - name: shield-images-signed
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: [shield-system]
+      verifyImages:
+        - imageReferences:
+            - "registry.example.com/shield-agent*"
+            - "registry.example.com/shield-hub*"
+          mutateDigest: true      # pin the verified digest in the pod
+          verifyDigest: true
+          attestors:
+            - entries:
+                - keys:
+                    publicKeys: |-
+                      -----BEGIN PUBLIC KEY-----
+                      <contents of .secrets/cosign/cosign.pub>
+                      -----END PUBLIC KEY-----
+                    rekor: {ignoreTlog: true}
+                    ctlog: {ignoreSCT: true}

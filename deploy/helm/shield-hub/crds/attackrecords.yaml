@@ -1,0 +1,54 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: attackrecords.shield.local
+spec:
+  group: shield.local
+  scope: Namespaced
+  names:
+    kind: AttackRecord
+    plural: attackrecords
+    singular: attackrecord
+    shortNames: [attack]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - {name: Workload, type: string, jsonPath: .spec.workload.name}
+        - {name: Action, type: string, jsonPath: .spec.violation.action}
+        - {name: Kind, type: string, jsonPath: .spec.violation.kind}
+        - {name: Target, type: string, jsonPath: .spec.violation.path}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            One violation with the pod's recent events (up to 256) and inbound
+            requests (up to 8, 16 KB each, secrets redacted on the node), written
+            by shield-hub when the workload's BehaviorProfile has capture on.
+          properties:
+            spec:
+              type: object
+              properties:
+                workload:
+                  type: object
+                  properties:
+                    namespace: {type: string}
+                    kind: {type: string}
+                    name: {type: string}
+                pod: {type: string}
+                container: {type: string}
+                node: {type: string}
+                image: {type: string}
+                ports: {type: array, items: {type: integer}}
+                trigger: {type: integer, description: "Index in requests of the request read last before the violation."}
+                violation:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                events:
+                  type: array
+                  items: {type: object, x-kubernetes-preserve-unknown-fields: true}
+                requests:
+                  type: array
+                  items: {type: object, x-kubernetes-preserve-unknown-fields: true}

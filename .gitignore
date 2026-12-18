@@ -1,0 +1,24 @@
+# Private keys and certificates (cosign, mTLS): never commit
+.secrets/
+*.key
+*.pem
+
+# Terraform state and variables (state holds the k3s join token)
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+.terraform.tfstate.lock.info
+
+# Build output
+**/target/
+*.so
+*.rlib
+*.rmeta
+agent/bpf/*.o
+
+# Local tool output
+.lavish/
+.DS_Store
+.env
+.env.*

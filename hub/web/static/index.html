@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Runtime Shield</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">Runtime Shield <span class="muted" id="cluster-label">cluster: local</span></div>
+  <nav id="tabs">
+    <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="clusters">Clusters</button>
+    <button data-tab="risk">Risk queue</button>
+    <button data-tab="remediation">Remediation</button>
+    <button data-tab="workloads">Workloads</button>
+    <button data-tab="cves">CVE explorer</button>
+    <button data-tab="policies">Policies</button>
+    <button data-tab="attacks">Attacks</button>
+    <button data-tab="nodes">Nodes</button>
+  </nav>
+  <div class="muted small" id="updated"></div>
+</header>
+
+<main>
+  <section id="overview" class="tab active">
+    <div class="cards" id="cards"></div>
+    <h2>Reachable findings by severity</h2>
+    <p class="muted small">Executed or loaded in a running container, and not yet guarded.</p>
+    <div id="sevbars" class="sevbars"></div>
+    <h2>Top workloads at risk</h2>
+    <table id="top-workloads"></table>
+  </section>
+
+  <section id="risk" class="tab">
+    <h2>Risk queue</h2>
+    <p class="muted small">CVEs whose vulnerable code was executed or loaded, most urgent first. Fix or guard these before anything else.</p>
+    <table id="risk-table"></table>
+  </section>
+
+  <section id="remediation" class="tab">
+    <h2>Remediation</h2>
+    <p class="muted small">Every vulnerability whose code ran or loaded, from detection to fix, with everything that happened to its workload in between: attacks the kernel refused, decoys opened, quarantines, profile changes, image rollouts. <b>reachable</b> = open and unguarded · <b>guarded</b> = the profile blocks, attacks are refused · <b>fixed</b> = gone from a new image (confirmed by its scan, or the vulnerable function no longer runs).</p>
+    <div class="cards" id="rem-cards"></div>
+    <p><input id="rem-ns" type="search" placeholder="Filter by namespace, e.g. acme-shop"></p>
+    <div id="rem-list"></div>
+  </section>
+
+  <section id="workloads" class="tab">
+    <h2>Workloads</h2>
+    <table id="wl-table"></table>
+    <div id="wl-detail"></div>
+  </section>
+
+  <section id="cves" class="tab">
+    <h2>CVE explorer</h2>
+    <input id="cve-q" type="search" placeholder="Search CVE ID or package, e.g. CVE-2014-6271 or bash">
+    <table id="cve-table"></table>
+  </section>
+
+  <section id="policies" class="tab">
+    <h2>Behaviour profiles</h2>
+    <p class="muted small">Each workload learns the programs it runs. Review the list, then move it to <b>watch</b> (log only) and <b>block</b> (refuse anything else in the kernel). <b>Drift</b> = programs run that the profile does not allow. <b>AI review</b> asks Claude to check a profile before you enforce it; you apply or dismiss each recommendation.</p>
+    <p><button id="killswitch" class="danger">Kill switch: move every blocking profile to watch</button> <span id="ks-msg" class="muted small"></span></p>
+    <table id="profile-table"></table>
+    <div id="review-panel" class="rem" style="display:none"></div>
+  </section>
+
+  <section id="attacks" class="tab">
+    <h2>Attacks and violations</h2>
+    <h3>AI triage</h3>
+    <p class="muted small">Claude rates what the shield saw for a workload (last 24 hours), using the shield's knowledge base (<a href="/api/v1/knowledge" target="_blank">what eBPF can block, track and not see</a>), and suggests next actions. You apply or dismiss each one. <span id="triage-note"></span> <span id="triage-msg" class="bad"></span></p>
+    <table id="triage-table"></table>
+    <div id="triage-panel" class="rem" style="display:none"></div>
+    <h3>Recorded attacks</h3>
+    <p class="muted small">Violations from workloads with <b>capture</b> on (Policies tab): the pod's last events and inbound requests, secrets redacted on the node. Download one as a draft test case for <code>poc/tests/cases</code>.</p>
+    <table id="attack-table"></table>
+    <pre id="attack-detail" class="detail" hidden></pre>
+    <h3>Quarantined pods</h3>
+    <p class="muted small">A quarantined pod leaves its workload and Services (a replacement starts) and the kernel refuses everything it tries to run, connect to or write. <b>Freeze</b> also stops all its processes. It stays for investigation until you delete it. <span id="q-msg"></span></p>
+    <table id="quarantine-table"></table>
+    <h3>All violations</h3>
+    <p class="muted small">Actions outside a workload's profile. <b>denied</b> = refused by the kernel (block mode); <b>would-deny</b> = logged only (watch mode); <b>decoy-opened</b> = a decoy file (Policies tab) was opened, in any mode.</p>
+    <table id="viol-table"></table>
+  </section>
+
+  <section id="clusters" class="tab">
+    <h2>Clusters</h2>
+    <p class="muted small">On a central hub: the latest snapshot pushed by each cluster's hub over mutual TLS (every 30s). A cluster hub shows only itself.</p>
+    <table id="cluster-table"></table>
+  </section>
+
+  <section id="nodes" class="tab">
+    <h2>Nodes and agents</h2>
+    <table id="node-table"></table>
+  </section>
+</main>
+
+<footer class="muted small">
+  Statuses: <span class="pill executed">executed</span> program ran ·
+  <span class="pill loaded">loaded</span> library or jar mapped ·
+  <span class="pill unknown">unknown</span> not visible to eBPF or no data yet ·
+  <span class="pill not-loaded">not-loaded</span> watched, never loaded
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

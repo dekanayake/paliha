@@ -1,0 +1,6 @@
+apiVersion: v2
+name: shield-hub
+description: Runtime shield hub — joins agent observations with Trivy findings, writes ReachabilityReports, serves the dashboard
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

@@ -1,0 +1,179 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [patch]  # quarantine: relabel a pod
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, update, patch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [aquasecurity.github.io]
+    resources: [vulnerabilityreports]
+    verbs: [get, list, watch]
+  - apiGroups: [shield.local]
+    resources: [reachabilityreports, behaviorprofiles]
+    verbs: [get, list, watch, create, update, patch]
+  - apiGroups: [shield.local]
+    resources: [attackrecords]
+    verbs: [get, list, watch, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {app.kubernetes.io/name: shield-hub}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: shield-hub}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: shield-hub}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8080", prometheus.io/path: /metrics}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: hub
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --listen=:8080
+            - --report-interval={{ .Values.reportInterval }}
+            - --min-learning={{ .Values.minLearning }}
+            - --cluster-name={{ .Values.clusterName }}
+            {{- if .Values.central.receive.enabled }}
+            - --central-listen=:8443
+            {{- end }}
+            {{- if .Values.central.push.url }}
+            - --central-url={{ .Values.central.push.url }}
+            {{- end }}
+            {{- if .Values.sso.enabled }}
+            - --oidc-issuer={{ .Values.sso.issuer }}
+            - --oidc-internal-url={{ .Values.sso.internalURL }}
+            - --oidc-client-id={{ .Values.sso.clientID }}
+            - --oidc-redirect-url={{ .Values.sso.redirectURL }}
+            - --roles=/etc/shield/roles.json
+            {{- end }}
+            {{- if .Values.reviewer.enabled }}
+            - --reviewer-model={{ .Values.reviewer.model }}
+            - --reviewer-effort={{ .Values.reviewer.effort }}
+            - --reviewer-redact-ips={{ .Values.reviewer.redactIPs }}
+            - --triage-auto={{ .Values.triage.auto }}
+            - --triage-cooldown={{ .Values.triage.cooldown }}
+            - --triage-max-per-hour={{ .Values.triage.maxPerHour }}
+            {{- end }}
+            {{- if .Values.triage.knowledgeConfigMap }}
+            - --knowledge=/etc/shield/knowledge/knowledge.json
+            {{- end }}
+          env:
+            - name: AGENT_TOKEN
+              valueFrom: {secretKeyRef: {name: shield-agent-token, key: token}}
+            {{- if or .Values.postgres.enabled .Values.postgres.externalURLSecret }}
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: {{ .Values.postgres.externalURLSecret | default "shield-hub-postgres" }}, key: url}}
+            {{- end }}
+            {{- if .Values.sso.enabled }}
+            - name: SESSION_KEY
+              valueFrom: {secretKeyRef: {name: shield-hub-sso, key: sessionKey}}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: shield-hub-sso, key: clientSecret}}
+            {{- end }}
+            {{- if .Values.reviewer.enabled }}
+            - name: ANTHROPIC_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.reviewer.apiKeySecret }}, key: apiKey}}
+            {{- end }}
+          volumeMounts:
+            {{- if .Values.triage.knowledgeConfigMap }}
+            - {name: knowledge, mountPath: /etc/shield/knowledge, readOnly: true}
+            {{- end }}
+            {{- if .Values.sso.enabled }}
+            - {name: roles, mountPath: /etc/shield/roles.json, subPath: roles.json, readOnly: true}
+            {{- end }}
+            {{- if .Values.central.receive.enabled }}
+            - {name: central-server, mountPath: /etc/shield/central-server, readOnly: true}
+            {{- end }}
+            {{- if .Values.central.push.url }}
+            - {name: central-client, mountPath: /etc/shield/central-client, readOnly: true}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8080}
+            {{- if .Values.central.receive.enabled }}
+            - {name: central, containerPort: 8443}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        {{- if .Values.triage.knowledgeConfigMap }}
+        - name: knowledge
+          configMap: {name: {{ .Values.triage.knowledgeConfigMap }}}
+        {{- end }}
+        {{- if .Values.sso.enabled }}
+        - name: roles
+          configMap: {name: shield-hub-roles}
+        {{- end }}
+        {{- if .Values.central.receive.enabled }}
+        - name: central-server
+          secret: {secretName: {{ .Values.central.receive.tlsSecret }}}
+        {{- end }}
+        {{- if .Values.central.push.url }}
+        - name: central-client
+          secret: {secretName: {{ .Values.central.push.tlsSecret }}}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector: {app.kubernetes.io/name: shield-hub}
+  ports: [{name: http, port: 8080, targetPort: http}]
+{{- if .Values.central.receive.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-central
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: NodePort
+  selector: {app.kubernetes.io/name: shield-hub}
+  ports: [{name: central, port: 8443, targetPort: central, nodePort: {{ .Values.central.receive.nodePort }}}]
+{{- end }}

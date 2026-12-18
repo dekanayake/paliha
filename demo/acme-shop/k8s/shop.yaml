@@ -1,0 +1,186 @@
+# ACME Shop: an online shop of six services in one namespace.
+#
+#   customers ──> storefront (API gateway) ──┬─> catalog   Java / Struts 2   CVE-2017-5638  (RCE via Content-Type)
+#                                            ├─> orders    Python / PyYAML   CVE-2017-18342 (RCE via YAML import) ──> orders-db (Postgres)
+#                                            ├─> invoices  bash CGI          CVE-2014-6271  (Shellshock)
+#                                            └─> media     zlib (static)     CVE-2022-37434 (heap overflow, crash)
+#   loadgen: steady customer traffic through the storefront.
+#
+# orders holds a decoy: fake AWS credentials at /root/.aws/credentials.
+apiVersion: v1
+kind: Namespace
+metadata: {name: acme-shop}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: orders-db, namespace: acme-shop}
+stringData: {user: shop, password: shop-demo-password}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: aws-credentials, namespace: acme-shop, labels: {shield.local/decoy: "true"}}
+stringData:
+  credentials: |
+    [default]
+    aws_access_key_id = AKIAIOSFODNN7EXAMPLE
+    aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: orders-db, namespace: acme-shop, labels: {app: orders-db, tier: data}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: orders-db}}
+  template:
+    metadata: {labels: {app: orders-db, tier: data}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - {name: POSTGRES_DB, value: shop}
+            - {name: POSTGRES_USER, valueFrom: {secretKeyRef: {name: orders-db, key: user}}}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: orders-db, key: password}}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports: [{containerPort: 5432}]
+          readinessProbe: {tcpSocket: {port: 5432}, periodSeconds: 5}
+          resources: {requests: {memory: 64Mi}, limits: {memory: 256Mi}}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: orders, namespace: acme-shop, labels: {app: orders, tier: backend}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: orders}}
+  template:
+    metadata: {labels: {app: orders, tier: backend}}
+    spec:
+      containers:
+        - name: app
+          image: shield-local/acme-orders:1
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: DB_HOST, value: orders-db}
+            - {name: DB_USER, valueFrom: {secretKeyRef: {name: orders-db, key: user}}}
+            - {name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: orders-db, key: password}}}
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 5}
+          resources: {limits: {memory: 128Mi}}
+          volumeMounts: [{name: aws, mountPath: /root/.aws/credentials, subPath: credentials, readOnly: true}]
+      volumes: [{name: aws, secret: {secretName: aws-credentials}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: catalog, namespace: acme-shop, labels: {app: catalog, tier: backend}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: catalog}}
+  template:
+    metadata: {labels: {app: catalog, tier: backend}}
+    spec:
+      containers:
+        - name: app
+          image: piesecurity/apache-struts2-cve-2017-5638
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /, port: 8080}, initialDelaySeconds: 10, periodSeconds: 5, failureThreshold: 30}
+          resources: {limits: {memory: 768Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: invoices, namespace: acme-shop, labels: {app: invoices, tier: backend}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: invoices}}
+  template:
+    metadata: {labels: {app: invoices, tier: backend}}
+    spec:
+      containers:
+        - name: app
+          image: vulnerables/cve-2014-6271
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 80}]
+          readinessProbe: {httpGet: {path: /cgi-bin/vulnerable, port: 80}, periodSeconds: 5}
+          resources: {limits: {memory: 128Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: media, namespace: acme-shop, labels: {app: media, tier: backend}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: media}}
+  template:
+    metadata: {labels: {app: media, tier: backend}}
+    spec:
+      containers:
+        - name: app
+          image: shield-local/acme-media:1
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 5}
+          resources: {limits: {memory: 128Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: storefront, namespace: acme-shop, labels: {app: storefront, tier: edge}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: storefront}}
+  template:
+    metadata: {labels: {app: storefront, tier: edge}}
+    spec:
+      containers:
+        - name: app
+          image: shield-local/acme-storefront:1
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 5}
+          resources: {limits: {memory: 128Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: loadgen, namespace: acme-shop, labels: {app: loadgen, tier: test}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: loadgen}}
+  template:
+    metadata: {labels: {app: loadgen, tier: test}}
+    spec:
+      containers:
+        - name: loadgen
+          image: shield-local/acme-storefront:1
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-u", "loadgen.py"]
+          resources: {limits: {memory: 64Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: orders-db, namespace: acme-shop}
+spec: {selector: {app: orders-db}, ports: [{port: 5432}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: orders, namespace: acme-shop}
+spec: {selector: {app: orders}, ports: [{port: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: catalog, namespace: acme-shop}
+spec: {selector: {app: catalog}, ports: [{port: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: invoices, namespace: acme-shop}
+spec: {selector: {app: invoices}, ports: [{port: 80}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: media, namespace: acme-shop}
+spec: {selector: {app: media}, ports: [{port: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: storefront, namespace: acme-shop}
+spec: {selector: {app: storefront}, ports: [{port: 8080}]}

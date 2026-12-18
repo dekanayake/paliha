@@ -1,0 +1,20 @@
+# SSO demo on a local cluster: Dex in the cluster, reached by the browser
+# through port-forwards (make dashboard-sso):
+#   http://localhost:5556  -> Dex    (issuer http://localhost:5556/dex)
+#   http://localhost:8080  -> hub
+# The hub reaches Dex at its service address (internalURL).
+# Users (password "password"): admin@example.com, app@example.com
+# (may change profiles in demo-pyyaml only), viewer@example.com.
+sso:
+  enabled: true
+  issuer: http://localhost:5556/dex
+  internalURL: http://shield-dex.shield-system.svc:5556
+  redirectURL: http://localhost:8080/auth/callback
+  roles:
+    admins: ["email:admin@example.com"]
+    appTeams:
+      - subjects: ["email:app@example.com"]
+        namespaces: [demo-pyyaml]
+    defaultRole: viewer
+dex:
+  enabled: true

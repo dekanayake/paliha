@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {app.kubernetes.io/name: shield-agent}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: shield-agent}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: shield-agent}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+        checksum/functions: {{ .Values.functionTargets | toJson | sha256sum }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      tolerations: {{- toYaml .Values.tolerations | nindent 8 }}
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --cgroup-root=/host/cgroup
+            - --pods-only={{ .Values.podsOnly }}
+            - --hub-url={{ .Values.hubURL }}
+            - --function-targets=/etc/shield/functions.json
+            - --container-tasks=/host/containerd-tasks/k8s.io
+            - --allow-freeze={{ .Values.quarantine.freeze }}
+          ports: [{name: metrics, containerPort: 9090}]
+          env:
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - name: HUB_TOKEN  # created by the hub chart in this namespace
+              valueFrom: {secretKeyRef: {name: shield-agent-token, key: token, optional: true}}
+          securityContext:
+            runAsUser: 0
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: {{- toYaml .Values.capabilities | nindent 16 }}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            # Read-write only to freeze quarantined pods (cgroup.freeze).
+            - name: cgroup
+              mountPath: /host/cgroup
+              readOnly: {{ not .Values.quarantine.freeze }}
+            - name: functions
+              mountPath: /etc/shield
+              readOnly: true
+            # Container root filesystems, to set uprobes on files inside them.
+            # HostToContainer: containers started later appear here too.
+            - name: containerd-tasks
+              mountPath: /host/containerd-tasks
+              readOnly: true
+              mountPropagation: HostToContainer
+      volumes:
+        - name: cgroup
+          hostPath: {path: /sys/fs/cgroup, type: Directory}
+        - name: functions
+          configMap: {name: {{ .Release.Name }}-functions}
+        - name: containerd-tasks
+          hostPath: {path: {{ .Values.containerdTasks }}, type: DirectoryOrCreate}

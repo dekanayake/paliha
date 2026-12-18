@@ -1,0 +1,54 @@
+image:
+  repository: shield-agent
+  tag: dev
+  pullPolicy: IfNotPresent
+
+# Hub that receives observations; empty disables reporting.
+hubURL: http://shield-hub.shield-system.svc:8080
+
+# Drop exec events from host (non-pod) processes.
+podsOnly: true
+
+# Linux capabilities the agent needs. No ptrace, no privileged mode.
+#   BPF          load programs and maps (kernel >= 5.8)
+#   PERFMON      attach tracing programs (kernel >= 5.8)
+#   SYS_RESOURCE raise RLIMIT_MEMLOCK on kernels before 5.11
+#   MAC_ADMIN    attach the BPF LSM enforcement program (Phase 2)
+capabilities: [BPF, PERFMON, SYS_RESOURCE, MAC_ADMIN]
+
+resources:
+  requests: {cpu: 20m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+tolerations:
+  - operator: Exists
+
+# Vulnerable functions to trace with uprobes (function-level reachability).
+# A call marks the CVE "executed" in that workload. Useful for code the
+# scanner cannot see, e.g. a library statically linked into another file.
+#   image    substring of the container image ("" = every container)
+#   path     file inside the container
+functionTargets:
+  - cve: CVE-2022-37434
+    package: zlib
+    severity: critical
+    image: cve-2022-37434
+    path: /app/zvuln.so
+    symbols: [inflateGetHeader]
+  # demo/acme-shop media service, v1 only (v2 links the fixed zlib 1.2.13)
+  - cve: CVE-2022-37434
+    package: zlib
+    severity: critical
+    image: acme-media:1
+    path: /app/zvuln.so
+    symbols: [inflateGetHeader]
+
+# containerd's task directory on the node; each running container's root
+# filesystem is at <dir>/<container id>/rootfs.
+containerdTasks: /run/containerd/io.containerd.runtime.v2.task
+
+# Quarantine (set by the hub on a pod): the agent always locks a quarantined
+# pod down in the kernel. freeze lets it also freeze the pod's processes on
+# request; that mounts the node's cgroup tree read-write into the agent.
+quarantine:
+  freeze: true

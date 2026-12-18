@@ -1,0 +1,72 @@
+#!/bin/bash
+# Runs as root on every boot (GCP startup-script). Safe to re-run.
+#   1. Turn on the BPF LSM (needs one reboot).
+#   2. Install k3s: role "server" runs the control plane, "worker" joins it.
+set -euo pipefail
+exec >>/var/log/shield-startup.log 2>&1
+echo "=== $(date -Is) startup (${role})"
+
+# --- 1. BPF LSM -------------------------------------------------------------
+if ! grep -qw bpf /sys/kernel/security/lsm; then
+  if [ -f /etc/default/grub.d/90-bpf-lsm.cfg ]; then
+    echo "ERROR: rebooted with 90-bpf-lsm.cfg but the BPF LSM is still off: $(cat /sys/kernel/security/lsm)"
+    exit 1
+  fi
+  echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX lsm=lockdown,capability,landlock,yama,apparmor,bpf"' \
+    > /etc/default/grub.d/90-bpf-lsm.cfg
+  update-grub
+  echo "rebooting to enable the BPF LSM"
+  reboot
+  exit 0
+fi
+echo "LSMs: $(cat /sys/kernel/security/lsm)"
+
+# --- 2. k3s ------------------------------------------------------------------
+md() { curl -sf -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/$1"; }
+mkdir -p /etc/rancher/k3s
+
+%{ if role == "server" ~}
+# The public IP changes on stop/start, so it is re-added to the API
+# certificate on each boot (k3s re-issues the cert on restart).
+EXT_IP=$(md instance/network-interfaces/0/access-configs/0/external-ip)
+cat > /etc/rancher/k3s/config.yaml.new <<EOF
+token: ${k3s_token}
+node-ip: ${server_ip}
+tls-san:
+  - $EXT_IP
+  - ${server_ip}
+write-kubeconfig-mode: "0644"
+# Not needed for testing; saves memory and keeps nothing exposed.
+disable:
+  - traefik
+  - servicelb
+EOF
+UNIT=k3s
+INSTALL_ARGS="server"
+%{ else ~}
+# Wait for the server's API before joining.
+for i in $(seq 1 120); do
+  curl -sk --max-time 3 https://${server_ip}:6443/cacerts >/dev/null && break
+  echo "waiting for k3s server ($i)"; sleep 5
+done
+cat > /etc/rancher/k3s/config.yaml.new <<EOF
+token: ${k3s_token}
+server: https://${server_ip}:6443
+EOF
+UNIT=k3s-agent
+INSTALL_ARGS="agent"
+%{ endif ~}
+
+CHANGED=1
+cmp -s /etc/rancher/k3s/config.yaml.new /etc/rancher/k3s/config.yaml && CHANGED=0
+mv /etc/rancher/k3s/config.yaml.new /etc/rancher/k3s/config.yaml
+chmod 600 /etc/rancher/k3s/config.yaml
+
+if ! systemctl list-unit-files | grep -q "^$UNIT.service"; then
+  echo "installing k3s ($INSTALL_ARGS, channel ${k3s_channel})"
+  curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL="${k3s_channel}" sh -s - $INSTALL_ARGS
+elif [ "$CHANGED" = 1 ]; then
+  echo "config changed, restarting $UNIT"
+  systemctl restart "$UNIT"
+fi
+echo "=== $(date -Is) done"

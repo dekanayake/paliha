@@ -1,0 +1,11 @@
+[package]
+name = "rust_target"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "rust_service"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 0        # keep process_payload a real, non-inlined exported symbol

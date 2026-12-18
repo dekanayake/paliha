@@ -1,0 +1,58 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: reachabilityreports.shield.local
+spec:
+  group: shield.local
+  scope: Namespaced
+  names:
+    kind: ReachabilityReport
+    plural: reachabilityreports
+    singular: reachabilityreport
+    shortNames: [reach]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - {name: Kind, type: string, jsonPath: .report.workload.kind}
+        - {name: Workload, type: string, jsonPath: .report.workload.name}
+        - {name: Executed, type: integer, jsonPath: .report.summary.executed}
+        - {name: Loaded, type: integer, jsonPath: .report.summary.loaded}
+        - {name: Unknown, type: integer, jsonPath: .report.summary.unknown}
+        - {name: NotLoaded, type: integer, jsonPath: .report.summary.notLoaded}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            report:
+              type: object
+              properties:
+                workload:
+                  type: object
+                  properties:
+                    kind: {type: string}
+                    name: {type: string}
+                summary:
+                  type: object
+                  properties:
+                    executed: {type: integer}
+                    loaded: {type: integer}
+                    notLoaded: {type: integer}
+                    unknown: {type: integer}
+                    total: {type: integer}
+                truncated: {type: boolean}
+                cves:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      cve: {type: string}
+                      container: {type: string}
+                      severity: {type: string}
+                      package: {type: string}
+                      installedVersion: {type: string}
+                      fixedVersion: {type: string}
+                      status: {type: string, enum: [executed, loaded, not-loaded, unknown]}
+                      evidence: {type: array, items: {type: string}}

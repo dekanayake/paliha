@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: conseq-memcrash, labels: { app: conseq-memcrash } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: conseq-memcrash } }
+  template:
+    metadata: { labels: { app: conseq-memcrash } }
+    spec:
+      containers:
+        - name: svc
+          image: shield-local/conseq-memory-crash:1
+          imagePullPolicy: IfNotPresent
+          ports: [ { containerPort: 8080 } ]
+          readinessProbe:
+            httpGet: { path: /, port: 8080 }
+            initialDelaySeconds: 2
+            periodSeconds: 3
+            failureThreshold: 10

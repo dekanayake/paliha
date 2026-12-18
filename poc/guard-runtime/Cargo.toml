@@ -1,0 +1,15 @@
+[package]
+name = "guard_runtime"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "guard"
+crate-type = ["cdylib"]
+
+[dependencies]
+wasmtime = "47"
+once_cell = "1"
+
+[profile.release]
+opt-level = 2

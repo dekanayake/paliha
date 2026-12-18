@@ -1,0 +1,86 @@
+image:
+  repository: shield-hub
+  tag: dev
+  pullPolicy: IfNotPresent
+
+# How often ReachabilityReport objects are refreshed.
+reportInterval: 30s
+
+resources:
+  requests: {cpu: 20m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+# Minimum learning time before a profile may watch or block. Use 168h (7 days)
+# in production; 0 lets demos switch at once.
+minLearning: 0s
+
+# Postgres keeps observations, heartbeats and violation history across hub
+# restarts. enabled: runs a single Postgres pod in this namespace (fine for a
+# pilot; use a managed database in production via externalURLSecret).
+postgres:
+  enabled: true
+  image: postgres:17-alpine
+  storage: 1Gi
+  # Secret (key "url") with a postgres:// URL of an external database;
+  # overrides the bundled one.
+  externalURLSecret: ""
+
+# Single sign-on (OIDC) and roles. Off: the dashboard and API are open to
+# anyone who can reach the hub (agents still need the agent token).
+sso:
+  enabled: false
+  issuer: ""          # as browsers see it, e.g. https://login.example.com
+  internalURL: ""     # optional: where the hub reaches the issuer
+  clientID: shield-hub
+  clientSecret: ""    # generated when empty (and given to the demo Dex)
+  redirectURL: ""     # https://<hub>/auth/callback
+  roles:
+    admins: []        # "email:<address>" or "group:<name>"
+    appTeams: []      # [{subjects: [...], namespaces: [...]}]
+    defaultRole: viewer
+
+# Demo identity provider (Dex) with static users, for trying SSO locally.
+# Never for production.
+dex:
+  enabled: false
+  image: ghcr.io/dexidp/dex:v2.41.1
+
+# Multi-cluster. Every hub has a cluster name. A central hub receives
+# snapshots over mutual TLS; cluster hubs push to it.
+clusterName: local
+central:
+  receive:
+    enabled: false
+    nodePort: 30443            # exposed for other clusters; use a LoadBalancer/Ingress (TLS passthrough) in production
+    tlsSecret: shield-central-server   # ca.crt (CA of cluster clients), tls.crt, tls.key
+  push:
+    url: ""                    # https://<central>:8443 (or :<nodePort>)
+    tlsSecret: shield-central-client   # ca.crt (CA of the central server), tls.crt + tls.key with CN = clusterName
+
+# AI profile reviewer: Claude checks a BehaviorProfile before it is enforced
+# and suggests changes that an admin applies or dismisses (Policies tab). It
+# only advises: it cannot change a profile or switch one to block. The hub
+# needs outbound HTTPS to api.anthropic.com. Create the key Secret first:
+#   kubectl -n shield-system create secret generic shield-hub-anthropic --from-literal=apiKey=sk-ant-...
+reviewer:
+  enabled: false
+  apiKeySecret: shield-hub-anthropic   # Secret with key "apiKey"
+  model: claude-opus-5-5
+  effort: high                         # low, medium, high, xhigh, max
+  # Replace IP addresses with labels (private, public, cloud metadata)
+  # before a profile leaves the cluster.
+  redactIPs: true
+
+# AI triage (needs reviewer.enabled for the API key): Claude rates what the
+# shield observed for a workload, using the knowledge base (what eBPF can
+# block, track and not see, rating rules, actions), and suggests next
+# actions that a person applies or dismisses (Attacks tab).
+triage:
+  # Triage by itself when a workload reports violations. Each triage is one
+  # Claude request; cooldown and maxPerHour bound the cost.
+  auto: false
+  cooldown: 15m
+  maxPerHour: 20
+  # ConfigMap with key knowledge.json replacing the built-in knowledge base:
+  #   kubectl -n shield-system create configmap shield-knowledge --from-file=knowledge.json=hub/internal/knowledge/knowledge.json
+  knowledgeConfigMap: ""
