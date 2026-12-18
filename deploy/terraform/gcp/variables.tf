@@ -29,9 +29,9 @@ variable "name_prefix" {
 }
 
 variable "machine_type" {
-  description = "2 vCPU / 4 GB is the comfortable minimum for k3s + shield + demos + Trivy."
+  description = "2 vCPU / 8 GB: room for k3s + shield + Trivy + the ACME shop + Online Boutique. e2-medium (4 GB) is enough without Online Boutique."
   type        = string
-  default     = "e2-medium"
+  default     = "e2-standard-2"
 }
 
 variable "disk_size_gb" {

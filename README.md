@@ -43,10 +43,11 @@ make acme-shop                # end-to-end: deploy, learn, protect, attack, reme
 make dashboard                # http://localhost:8080
 ```
 
-**GCP (2 small VMs, about $2 a day):** [deploy/terraform/gcp](deploy/terraform/gcp/README.md)
+**GCP (2 VMs, about $3.70 a day; stop them between tests):** [deploy/terraform/gcp](deploy/terraform/gcp/README.md)
 
 ```sh
-make gcp-up gcp-deploy        # Terraform: 2 × e2-medium with k3s and the BPF LSM
+make gcp-up gcp-deploy        # Terraform: 2 × e2-standard-2 with k3s and the BPF LSM
+make gcp-boutique             # Online Boutique (11 services) next to the ACME shop
 ```
 
 ## Layout

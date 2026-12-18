@@ -9,7 +9,7 @@ REGISTRY  ?=
 TAG       ?= dev
 PLATFORMS ?= linux/amd64,linux/arm64
 
-.PHONY: test images images-arm64 images-multiarch load deploy verify dashboard trivy demo gcp-up gcp-kubeconfig gcp-deploy gcp-down gcp-acme-shop gcp-triage-check gcp-dashboard
+.PHONY: test images images-arm64 images-multiarch load deploy verify dashboard trivy demo gcp-up gcp-kubeconfig gcp-deploy gcp-down gcp-acme-shop gcp-triage-check gcp-dashboard gcp-boutique boutique
 
 test:              ## unit tests (any OS)
 	cd agent && go test ./internal/podmap/... ./internal/policy/... ./internal/recorder/... ./internal/metrics/... ./internal/funcprobe/... ./internal/loadprobe/... ./internal/enforce/...
@@ -38,7 +38,7 @@ trivy:             ## Trivy Operator, scanning only the demo namespaces
 	helm repo add aqua https://aquasecurity.github.io/helm-charts/ >/dev/null 2>&1 || true
 	$(HELM) upgrade --install trivy-operator aqua/trivy-operator --version 0.38.1 \
 	  -n trivy-system --create-namespace \
-	  --set targetNamespaces='demo-struts\,demo-shellshock\,demo-pyyaml\,demo-zlib\,acme-shop' \
+	  --set targetNamespaces='demo-struts\,demo-shellshock\,demo-pyyaml\,demo-zlib\,acme-shop\,boutique' \
 	  --set operator.scanJobsConcurrentLimit=1 \
 	  --set operator.configAuditScannerEnabled=false --set operator.rbacAssessmentScannerEnabled=false \
 	  --set operator.infraAssessmentScannerEnabled=false --set operator.clusterComplianceEnabled=false \
@@ -130,6 +130,24 @@ gcp-deploy: images ## CRDs, hub and agents on the GCP cluster (images copied ove
 
 gcp-acme-shop:     ## ACME shop demo on GCP: deploy, learn, protect, attack, remediate, verify (build images first: demo/acme-shop/build.sh)
 	$(GCP_ENV) LOAD_IMAGES=deploy/terraform/gcp/load-images.sh demo/acme-shop/run.sh $(or $(STAGE),all)
+
+# Online Boutique (Google's 11-service demo, normal behaviour): tests profile
+# learning across many languages and the false-positive rate in block mode.
+BOUTIQUE_VERSION ?= v0.10.7
+BOUTIQUE_URL := https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/$(BOUTIQUE_VERSION)/release/kubernetes-manifests.yaml
+define deploy_boutique
+	$(1) create namespace boutique --dry-run=client -o yaml | $(1) apply -f -
+	$(1) -n boutique apply -f $(BOUTIQUE_URL)
+	$(1) -n boutique delete service frontend-external --ignore-not-found  # no public LoadBalancer; use port-forward
+	$(1) -n boutique wait --for=condition=available deploy --all --timeout=600s
+	@echo ">> Online Boutique running: $(1) -n boutique port-forward svc/frontend 8081:80  ->  http://localhost:8081"
+endef
+
+boutique:          ## Online Boutique (11 services, built-in load generator) in namespace boutique, local cluster
+	$(call deploy_boutique,$(KUBECTL))
+
+gcp-boutique:      ## Online Boutique on the GCP cluster
+	$(call deploy_boutique,kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX))
 
 gcp-triage-check:  ## after `make gcp-acme-shop STAGE=attack`: AI triage of catalog, invoices, orders vs. what happened
 	$(GCP_ENV) demo/acme-shop/triage-check.sh
