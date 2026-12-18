@@ -50,6 +50,20 @@ make gcp-up gcp-deploy        # Terraform: 2 × e2-standard-2 with k3s and the B
 make gcp-boutique             # Online Boutique (11 services) next to the ACME shop
 ```
 
+## Build and deploy
+
+GitHub Actions (`.github/workflows/build.yml`) only **builds**: tests, lint,
+multi-arch images, and the demo images. On a push to `main` it publishes
+`ghcr.io/dekanayake/shield-agent` and `shield-hub` (tags `main`, `sha-<commit>`).
+Nothing is deployed from CI. Deploy from your laptop:
+
+```sh
+deploy/scripts/deploy.sh --target gcp                  # build here, copy to the nodes over SSH
+deploy/scripts/deploy.sh --target gcp --images ghcr    # use CI's images (tag main)
+deploy/scripts/deploy.sh --target gcp --images ghcr --tag sha-3817449
+deploy/scripts/deploy.sh --target kind                 # local kind cluster
+```
+
 ## Layout
 
 | Path | |

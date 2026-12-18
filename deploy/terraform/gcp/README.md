@@ -43,6 +43,7 @@ make gcp-down        # delete everything (stops all charges)
 ```sh
 export ANTHROPIC_API_KEY=...       # your shell only; make puts it in a Secret via stdin
 make gcp-deploy                    # hub with reviewer + triage (TRIAGE_AUTO=true for auto triage)
+                                   # IMAGES=ghcr: use CI-built images instead of building here
 demo/acme-shop/build.sh            # demo images, once
 make gcp-acme-shop STAGE=deploy    # then STAGE=learn, protect, attack (one at a time)
 make gcp-boutique                  # Online Boutique: 11 normal services (false-positive test)

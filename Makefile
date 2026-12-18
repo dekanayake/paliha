@@ -109,24 +109,15 @@ gcp-kubeconfig:    ## refresh ~/.kube/shield-gcp.yaml (after a VM stop/start)
 
 # AI reviewer + triage: on when ANTHROPIC_API_KEY is set in your shell; the
 # key goes into a Secret through stdin (never on a command line).
-GCP_AI = $(if $(ANTHROPIC_API_KEY),--set reviewer.enabled=true --set triage.auto=$(TRIAGE_AUTO),)
 TRIAGE_AUTO ?= false
 GCP_ENV := KUBECONFIG=$(HOME)/.kube/config:$(GCP_KC) KUBE_CONTEXT=$(GCP_CTX)
 
-gcp-deploy: images ## CRDs, hub and agents on the GCP cluster (images copied over SSH); AI on if ANTHROPIC_API_KEY is set
-	deploy/terraform/gcp/load-images.sh shield-agent:dev shield-hub:dev
-	kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) apply --server-side -f deploy/helm/shield-hub/crds/
-	kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) create namespace $(NAMESPACE) --dry-run=client -o yaml | kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) apply -f -
-	@if [ -n "$$ANTHROPIC_API_KEY" ]; then \
-	  printf '%s' "$$ANTHROPIC_API_KEY" | kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) -n $(NAMESPACE) create secret generic shield-hub-anthropic \
-	    --from-file=apiKey=/dev/stdin --dry-run=client -o yaml | kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) apply -f - >/dev/null; \
-	  echo ">> AI reviewer and triage enabled (auto triage: $(TRIAGE_AUTO))"; \
-	else echo ">> ANTHROPIC_API_KEY not set: AI reviewer and triage stay off"; fi
-	helm --kubeconfig $(GCP_KC) --kube-context $(GCP_CTX) upgrade --install shield-hub deploy/helm/shield-hub -n $(NAMESPACE) --create-namespace $(GCP_AI)
-	helm --kubeconfig $(GCP_KC) --kube-context $(GCP_CTX) upgrade --install shield-agent deploy/helm/shield-agent -n $(NAMESPACE) -f deploy/helm/shield-agent/values-k3s.yaml
-	kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) -n $(NAMESPACE) rollout restart deploy/shield-hub ds/shield-agent
-	kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) -n $(NAMESPACE) rollout status deploy/shield-hub --timeout=180s
-	kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) -n $(NAMESPACE) rollout status ds/shield-agent --timeout=180s
+# IMAGES=local builds here and copies over SSH; IMAGES=ghcr uses CI's images
+# (GHCR_TAG=main or sha-<commit>). Same as deploy/scripts/deploy.sh --target gcp.
+IMAGES   ?= local
+GHCR_TAG ?= main
+gcp-deploy:        ## hub + agents on the GCP cluster (IMAGES=local|ghcr); AI on if ANTHROPIC_API_KEY is set
+	TRIAGE_AUTO=$(TRIAGE_AUTO) NAMESPACE=$(NAMESPACE) deploy/scripts/deploy.sh --target gcp --images $(IMAGES) --tag $(GHCR_TAG)
 
 gcp-acme-shop:     ## ACME shop demo on GCP: deploy, learn, protect, attack, remediate, verify (build images first: demo/acme-shop/build.sh)
 	$(GCP_ENV) LOAD_IMAGES=deploy/terraform/gcp/load-images.sh demo/acme-shop/run.sh $(or $(STAGE),all)
