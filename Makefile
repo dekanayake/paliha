@@ -148,3 +148,6 @@ gcp-dashboard:     ## dashboard of the GCP cluster on http://localhost:8080
 
 gcp-down:          ## DELETE the GCP VMs, disks and network (stops all charges)
 	$(GCP_TF) destroy
+
+# Personal, git-ignored make targets (local/*.mk), if any.
+-include $(wildcard local/*.mk)

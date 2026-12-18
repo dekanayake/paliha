@@ -22,3 +22,6 @@ agent/bpf/*.o
 .DS_Store
 .env
 .env.*
+
+# Personal, unpublished files (test setups, notes)
+/local/

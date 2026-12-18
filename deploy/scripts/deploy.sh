@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # Deploy Paliha (hub + agents) from your laptop. CI only builds; this deploys.
 #
-#   deploy/scripts/deploy.sh [--target gcp|kind] [--images local|ghcr] [--tag TAG]
+#   deploy/scripts/deploy.sh [--target gcp|kind|context] [--images local|ghcr] [--tag TAG]
+#                            [--kubeconfig FILE] [--context NAME] [--k3s] [--load-images CMD]
 #
-#   --target gcp   the Terraform GCP cluster (deploy/terraform/gcp, k3s)   [default]
-#   --target kind  the local kind cluster ($KIND_CLUSTER, default shield-test)
-#   --images local build here (docker) and copy to the nodes (SSH / kind load) [default]
-#   --images ghcr  use the images CI pushed to ghcr.io/$GHCR_OWNER (nodes pull them)
-#   --tag TAG      ghcr tag: main (default) or sha-<short commit>
+#   --target gcp      the Terraform GCP test cluster (deploy/terraform/gcp, k3s)  [default]
+#   --target kind     the local kind cluster ($KIND_CLUSTER, default shield-test)
+#   --target context  any other cluster: --context NAME (default: current context),
+#                     optional --kubeconfig FILE; add --k3s for k3s nodes
+#   --images local    build here (docker) and copy to the nodes                   [default]
+#                     (gcp: over SSH; kind: kind load; context: --load-images CMD,
+#                     which is run as: CMD shield-agent:dev shield-hub:dev)
+#   --images ghcr     use the images CI pushed to ghcr.io/$GHCR_OWNER (nodes pull them)
+#   --tag TAG         ghcr tag: main (default) or sha-<short commit>
 #
 # AI reviewer + triage: on when ANTHROPIC_API_KEY is set in your shell. The key
 # goes into a Secret through stdin, never on a command line. TRIAGE_AUTO=true
@@ -15,18 +20,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-TARGET=gcp IMAGES=local TAG=main
+TARGET=gcp IMAGES=local TAG=main KC= CTX= K3S=0 LOADER=
 GHCR_OWNER=${GHCR_OWNER:-dekanayake}
 NAMESPACE=${NAMESPACE:-shield-system}
 TRIAGE_AUTO=${TRIAGE_AUTO:-false}
 KIND_CLUSTER=${KIND_CLUSTER:-shield-test}
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case $1 in
-    --target) TARGET=${2:?}; shift 2 ;;
-    --images) IMAGES=${2:?}; shift 2 ;;
-    --tag)    TAG=${2:?}; shift 2 ;;
+    --target)      TARGET=${2:?}; shift 2 ;;
+    --images)      IMAGES=${2:?}; shift 2 ;;
+    --tag)         TAG=${2:?}; shift 2 ;;
+    --kubeconfig)  KC=${2:?}; shift 2 ;;
+    --context)     CTX=${2:?}; shift 2 ;;
+    --k3s)         K3S=1; shift ;;
+    --load-images) LOADER=${2:?}; shift 2 ;;
     -h|--help) usage ;;
     *) echo "unknown option: $1" >&2; usage 1 ;;
   esac
@@ -34,33 +43,35 @@ done
 
 case $TARGET in
   gcp)
-    KC=$HOME/.kube/shield-gcp.yaml CTX=shield-gcp
-    [ -f "$KC" ] || { echo "no $KC: run 'make gcp-up' (or 'make gcp-kubeconfig')" >&2; exit 1; }
-    K=(kubectl --kubeconfig "$KC" --context "$CTX")
-    H=(helm --kubeconfig "$KC" --kube-context "$CTX")
-    AGENT_VALUES=(-f deploy/helm/shield-agent/values-k3s.yaml) ;;
+    KC=$HOME/.kube/shield-gcp.yaml CTX=shield-gcp K3S=1 LOADER=deploy/terraform/gcp/load-images.sh
+    [ -f "$KC" ] || { echo "no $KC: run 'make gcp-up' (or 'make gcp-kubeconfig')" >&2; exit 1; } ;;
   kind)
-    CTX=kind-$KIND_CLUSTER
-    K=(kubectl --context "$CTX")
-    H=(helm --kube-context "$CTX")
-    AGENT_VALUES=() ;;
-  *) echo "--target must be gcp or kind" >&2; exit 1 ;;
+    CTX=kind-$KIND_CLUSTER LOADER="kind load docker-image --name $KIND_CLUSTER" ;;
+  context)
+    if [ -z "$CTX" ]; then
+      CTX=$(kubectl ${KC:+--kubeconfig "$KC"} config current-context)
+    fi ;;
+  *) echo "--target must be gcp, kind or context" >&2; exit 1 ;;
 esac
 
+K=(kubectl ${KC:+--kubeconfig "$KC"} --context "$CTX")
+H=(helm ${KC:+--kubeconfig "$KC"} --kube-context "$CTX")
+AGENT_VALUES=()
+[ "$K3S" = 1 ] && AGENT_VALUES=(-f deploy/helm/shield-agent/values-k3s.yaml)
+
 "${K[@]}" get nodes >/dev/null || { echo "cluster $CTX not reachable" >&2; exit 1; }
+echo ">> deploying to $CTX"
 
 # --- images
 case $IMAGES in
   local)
+    [ -n "$LOADER" ] || { echo "--images local needs --load-images CMD for this cluster (or use --images ghcr)" >&2; exit 1; }
     echo ">> building images"
     docker build -t shield-agent:dev agent
     docker build -t shield-hub:dev hub
     echo ">> copying images to the nodes"
-    if [ "$TARGET" = gcp ]; then
-      deploy/terraform/gcp/load-images.sh shield-agent:dev shield-hub:dev
-    else
-      kind load docker-image shield-agent:dev shield-hub:dev --name "$KIND_CLUSTER"
-    fi
+    # shellcheck disable=SC2086 # LOADER is a command with arguments
+    $LOADER shield-agent:dev shield-hub:dev
     IMG_HUB=(--set image.repository=shield-hub --set image.tag=dev --set image.pullPolicy=IfNotPresent)
     IMG_AGENT=(--set image.repository=shield-agent --set image.tag=dev --set image.pullPolicy=IfNotPresent)
     RESTART=1 ;; # same tag "dev" every time: restart to pick up the new build
