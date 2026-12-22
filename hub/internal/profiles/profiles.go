@@ -61,6 +61,9 @@ type View struct {
 	Since          string   `json:"learningSince"`
 	Updated        string   `json:"learningUpdated"`
 	Approved       string   `json:"approvedAt,omitempty"`
+	// LearningWarning says why the learned lists may be incomplete; empty
+	// when the workload learned long enough.
+	LearningWarning string `json:"learningWarning,omitempty"`
 	// Drift: what the workload did that the profile does not allow, as
 	// "<kind>:<value>". In watch/block it is what would be (or was) refused.
 	Drift []string `json:"drift"`
@@ -115,6 +118,7 @@ type spec struct {
 	Learning struct {
 		Since   string `json:"since"`
 		Updated string `json:"updated"`
+		Until   string `json:"until"` // when it left learn; empty while learning
 	} `json:"learning"`
 	Approval struct {
 		At string `json:"at"`
@@ -133,6 +137,37 @@ func readSpec(u *unstructured.Unstructured) spec {
 // startupWindow: observations this soon after a running pod started are
 // its startup behaviour, learned whatever the learning window.
 const startupWindow = 2 * time.Minute
+
+// recommendedLearning covers weekly jobs; a shorter time gives a warning,
+// never a refusal (that is MinLearning).
+const recommendedLearning = 7 * 24 * time.Hour
+
+// learningWarning explains why a profile's lists may miss normal behaviour,
+// or returns "" when it learned for long enough (or its start is unknown).
+func learningWarning(s spec, now time.Time) string {
+	from, err := time.Parse(time.RFC3339, s.Learning.Since)
+	if err != nil || s.Mode == "off" {
+		return ""
+	}
+	end, until := now, s.Learning.Until
+	if until == "" && s.Mode != "learn" {
+		until = s.Approval.At // profile from before learning.until existed
+	}
+	if until != "" {
+		if end, err = time.Parse(time.RFC3339, until); err != nil {
+			return ""
+		}
+	}
+	learned := end.Sub(from).Round(time.Minute)
+	if learned >= recommendedLearning {
+		return ""
+	}
+	text := strings.TrimSuffix(learned.String(), "0s")
+	if learned < time.Minute {
+		text = "under 1m"
+	}
+	return fmt.Sprintf("learned for %s, 7 days recommended: block may refuse normal behaviour not seen yet", text)
+}
 
 // Reconcile creates missing profiles, refreshes learning ones, and
 // recomputes drift.
@@ -294,7 +329,7 @@ func (m *Manager) Reconcile(ctx context.Context, now time.Time) error {
 			Decoys: nonNil(s.Decoys), AutoQuarantine: s.AutoQ,
 			Exec: nonNil(s.Exec), ExecFile: nonNil(s.ExecFile), Connect: nonNil(s.Connect), Write: nonNil(s.Write), Excluded: nonNil(s.Excluded),
 			Since: s.Learning.Since, Updated: s.Learning.Updated, Approved: s.Approval.At,
-			Drift: nonNil(drift),
+			LearningWarning: learningWarning(s, now), Drift: nonNil(drift),
 		})
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].Workload.String() < views[j].Workload.String() })
@@ -380,6 +415,11 @@ func (m *Manager) SetMode(ctx context.Context, ns, name, mode string, canary *bo
 		}
 	}
 	ts := now.UTC().Format(time.RFC3339)
+	if mode == "learn" {
+		unstructured.RemoveNestedField(u.Object, "spec", "learning", "until")
+	} else if readSpec(u).Mode == "learn" {
+		_ = unstructured.SetNestedField(u.Object, ts, "spec", "learning", "until")
+	}
 	_ = unstructured.SetNestedField(u.Object, mode, "spec", "mode")
 	if canary != nil {
 		_ = unstructured.SetNestedField(u.Object, *canary, "spec", "canary")

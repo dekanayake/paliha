@@ -39,6 +39,9 @@ helm upgrade --install shield-agent deploy/helm/shield-agent -n shield-system \
 ```
 
 - `minLearning=168h`: no profile can leave learn mode for 7 days unless forced.
+  Whatever this is set to, the Policies tab (and `learningWarning` in
+  `/api/v1/profiles`) warns about every profile that learned for less than 7
+  days. An attack during learning is learned too: check the lists before block.
 - Trivy Operator must be installed for CVE findings (`make trivy` shows the
   settings used locally; scope it with `targetNamespaces`).
 - Postgres: use a managed database (`shield-hub-db` secret with key `url`).

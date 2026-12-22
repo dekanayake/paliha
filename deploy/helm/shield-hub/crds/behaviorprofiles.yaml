@@ -52,6 +52,7 @@ spec:
                   properties:
                     since: {type: string, format: date-time}
                     updated: {type: string, format: date-time}
+                    until: {type: string, format: date-time, description: "When the profile left learn mode; absent while it learns."}
                     programs: {type: integer}
                 approval:
                   type: object

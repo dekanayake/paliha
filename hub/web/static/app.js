@@ -257,7 +257,7 @@ async function loadPolicies() {
         <div style="margin-top:4px"><label class="ev"><input type="checkbox" class="autoq" ${p.autoQuarantine ? 'checked' : ''}> quarantine on open</label>
         <button class="save-decoys">save</button></div></td>
       <td>${p.drift.length ? p.drift.map((e) => `<code class="bad">${esc(e)}</code>`).join('<br>') : '<span class="ev">none</span>'}</td>
-      <td class="ev">since ${esc(p.learningSince)}${p.approvedAt ? `<br>approved ${esc(p.approvedAt)}` : ''}${p.excluded.length ? `<br>excluded: ${p.excluded.map(esc).join(', ')}` : ''}</td></tr>`),
+      <td class="ev">${p.learningWarning ? `<div class="bad">${esc(p.learningWarning)}</div>` : ''}since ${esc(p.learningSince)}${p.approvedAt ? `<br>approved ${esc(p.approvedAt)}` : ''}${p.excluded.length ? `<br>excluded: ${p.excluded.map(esc).join(', ')}` : ''}</td></tr>`),
     'No profiles yet. The hub creates one per workload within a few seconds.');
   for (const b of $('profile-table').querySelectorAll('button.x')) {
     b.onclick = async () => {
