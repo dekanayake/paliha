@@ -34,6 +34,7 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #define AF_INET 2
 #define AF_INET6 10
 #define FMODE_WRITE 0x2
+#define PROC_SUPER_MAGIC 0x9fa0
 #define PATH_LEN 256
 #define COMM_LEN 16
 
@@ -330,9 +331,13 @@ int BPF_PROG(enforce_write, struct file *file, int ret)
 		return report_as(v, p, cg, V_DECOY, false);
 	if (!write || p->mode < MODE_WATCH)
 		return 0;
-	/* Pseudo files are always allowed: /dev/null, /proc/self/..., /sys/... */
+	/* Pseudo files are always allowed: /proc/self/..., /dev/null, /sys/...
+	 * procfs by filesystem type, not path: runc (1.6) writes the AppArmor
+	 * label of every exec through a detached procfs mount, whose paths have
+	 * no /proc in front (/255/task/255/attr/apparmor/exec). */
+	if (BPF_CORE_READ(file, f_inode, i_sb, s_magic) == PROC_SUPER_MAGIC)
+		return 0;
 	if (v->path[0] == '/' && ((v->path[1] == 'd' && v->path[2] == 'e' && v->path[3] == 'v' && v->path[4] == '/') ||
-				  (v->path[1] == 'p' && v->path[2] == 'r' && v->path[3] == 'o' && v->path[4] == 'c' && v->path[5] == '/') ||
 				  (v->path[1] == 's' && v->path[2] == 'y' && v->path[3] == 's' && v->path[4] == '/')))
 		return 0;
 	/* Container runtime state, written while a container starts (runc's
