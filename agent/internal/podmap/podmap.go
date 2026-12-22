@@ -148,6 +148,8 @@ func (r *Resolver) Scan() error {
 			if rel, err := filepath.Rel(r.root, path); err == nil {
 				dirs[id.podUID] = rel
 			}
+		} else {
+			id.containerID = containerAbove(path) // a container's own sub-cgroup
 		}
 		table[st.Ino] = id
 		return nil
@@ -159,6 +161,17 @@ func (r *Resolver) Scan() error {
 	r.lastScan = time.Now()
 	r.mu.Unlock()
 	return err
+}
+
+// containerAbove returns the ID of the container whose cgroup holds path, or
+// "" if there is none below the pod.
+func containerAbove(path string) string {
+	for dir := filepath.Dir(path); podRe.MatchString(dir); dir = filepath.Dir(dir) {
+		if c := ctrRe.FindStringSubmatch(filepath.Base(dir)); c != nil {
+			return c[1]
+		}
+	}
+	return ""
 }
 
 // parseNames reads the pod UID and container ID from the names of a cgroup
@@ -235,6 +248,20 @@ func (r *Resolver) CgroupsOf(podUID string) []uint64 {
 	for ino, id := range r.byInode {
 		if id.podUID == podUID {
 			out = append(out, ino)
+		}
+	}
+	return out
+}
+
+// ContainersByCgroup returns the cgroup IDs CgroupsOf does, each with its
+// container ID ("" for the pod's own cgroup).
+func (r *Resolver) ContainersByCgroup(podUID string) map[uint64]string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := map[uint64]string{}
+	for ino, id := range r.byInode {
+		if id.podUID == podUID {
+			out[ino] = id.containerID
 		}
 	}
 	return out

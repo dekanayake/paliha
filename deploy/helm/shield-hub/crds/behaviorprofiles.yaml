@@ -43,6 +43,7 @@ spec:
                   properties:
                     matchLabels: {type: object, additionalProperties: {type: string}}
                 exec: {type: array, items: {type: string}, description: "Programs (paths as executed) the workload may run."}
+                execFile: {type: array, items: {type: string}, description: "name -> file: the only files a program name may start. A name in exec without an entry here may start any file it leads to."}
                 connect: {type: array, items: {type: string}, description: "Destinations ip:port the workload may connect to (loopback always allowed)."}
                 write: {type: array, items: {type: string}, description: "Directories (ending in /) the workload may open files for writing in (/dev, /proc, /sys always allowed)."}
                 excluded: {type: array, items: {type: string}, description: "kind:value entries never learned, e.g. exec:/bin/cat seen during an attack."}

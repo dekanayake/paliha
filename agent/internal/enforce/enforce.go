@@ -22,7 +22,7 @@ import (
 type Policy struct {
 	ProfileID uint32
 	Mode      uint32
-	StartSec  int64 // pod start; program files changed later count as new
+	StartSec  int64 // container start; program files changed later count as new
 	Decoys    bool  // the profile has decoy files: check every open
 }
 
@@ -37,23 +37,27 @@ const policyDecoys = 1
 type Desired struct {
 	Cgroups map[uint64]Policy
 	Exec    map[AllowKey]bool
-	Connect map[AllowKey]bool
-	Write   map[AllowKey]bool
-	Decoys  map[AllowKey]bool // full paths
+	// ExecFile holds "name -> file" pairs and, for each name with a pair,
+	// "name -> " (see AddExecFile).
+	ExecFile map[AllowKey]bool
+	Connect  map[AllowKey]bool
+	Write    map[AllowKey]bool
+	Decoys   map[AllowKey]bool // full paths
 }
 
 // NewDesired returns an empty state.
 func NewDesired() Desired {
-	return Desired{Cgroups: map[uint64]Policy{}, Exec: map[AllowKey]bool{}, Connect: map[AllowKey]bool{}, Write: map[AllowKey]bool{}, Decoys: map[AllowKey]bool{}}
+	return Desired{Cgroups: map[uint64]Policy{}, Exec: map[AllowKey]bool{}, ExecFile: map[AllowKey]bool{}, Connect: map[AllowKey]bool{}, Write: map[AllowKey]bool{}, Decoys: map[AllowKey]bool{}}
 }
 
 // Violation kinds, as enum kind in enforce.bpf.c.
 const (
-	KindExec    = 1
-	KindConnect = 2
-	KindWrite   = 3
-	KindNewFile = 4
-	KindDecoy   = 5
+	KindExec     = 1
+	KindConnect  = 2
+	KindWrite    = 3
+	KindNewFile  = 4
+	KindDecoy    = 5
+	KindExecFile = 6
 )
 
 // KindName names a violation kind.
@@ -69,6 +73,8 @@ func KindName(k uint32) string {
 		return "new-executable"
 	case KindDecoy:
 		return "decoy"
+	case KindExecFile:
+		return "execFile"
 	}
 	return "unknown"
 }
@@ -151,6 +157,7 @@ func (p *Probe) Apply(d Desired) error {
 		}
 	}
 	syncAllow(p.objs.AllowedExec, d.Exec, p.cur.Exec, true)
+	syncAllow(p.objs.AllowedExecFile, d.ExecFile, p.cur.ExecFile, true)
 	syncAllow(p.objs.AllowedConnect, d.Connect, p.cur.Connect, true)
 	syncAllow(p.objs.AllowedWrite, d.Write, p.cur.Write, true)
 	syncAllow(p.objs.Decoys, d.Decoys, p.cur.Decoys, true)
@@ -178,6 +185,7 @@ func (p *Probe) Apply(d Desired) error {
 	}
 
 	syncAllow(p.objs.AllowedExec, d.Exec, p.cur.Exec, false)
+	syncAllow(p.objs.AllowedExecFile, d.ExecFile, p.cur.ExecFile, false)
 	syncAllow(p.objs.AllowedConnect, d.Connect, p.cur.Connect, false)
 	syncAllow(p.objs.AllowedWrite, d.Write, p.cur.Write, false)
 	syncAllow(p.objs.Decoys, d.Decoys, p.cur.Decoys, false)
@@ -203,6 +211,9 @@ func (p *Probe) Read() (Violation, error) {
 		v.Target = FormatAddr(raw.Family, raw.Port, raw.Addr)
 	} else {
 		v.Target = cString(raw.Path[:])
+	}
+	if raw.Kind == KindExecFile {
+		v.Target = ExecFile(v.Target, cString(raw.File[:]))
 	}
 	return v, nil
 }

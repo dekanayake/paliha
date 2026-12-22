@@ -1,7 +1,9 @@
 # GCP test cluster (Terraform)
 
-2 × `e2-medium` (2 vCPU / 4 GB, 30 GB disk) Ubuntu 24.04 VMs in one zone, running
-k3s with the BPF LSM turned on. About **$62 / month** if left running 24/7
+2 × `e2-standard-2` (2 vCPU / 8 GB, 30 GB disk) Ubuntu 24.04 VMs in one zone, running
+k3s with the BPF LSM turned on. About **$111 / month** if left running 24/7,
+about $20 / month at 4 hours every weekday. Without Online Boutique,
+`machine_type = "e2-medium"` (4 GB) is enough: about $62 / month 24/7
 (see `docs/cloud-test-cluster-costs.md`).
 
 ## What it creates
@@ -10,7 +12,7 @@ k3s with the BPF LSM turned on. About **$62 / month** if left running 24/7
 |---|---|
 | VPC `shield-vpc`, subnet `10.10.0.0/24`, 2 firewall rules | free |
 | Firewall: SSH (22) + Kubernetes API (6443) from `admin_cidr` only | free |
-| `shield-server` (k3s control plane + workloads), `shield-worker` | ~$24.50 / month each |
+| `shield-server` (k3s control plane + workloads), `shield-worker` | ~$48.90 / month each (`e2-standard-2`, $0.067/hr) |
 | 2 × 30 GB `pd-balanced` boot disks | ~$6 / month, charged even when stopped |
 | 2 × ephemeral public IPs | ~$7.30 / month while running |
 | Budget alert (only if `billing_account_id` is set) | free |
@@ -41,8 +43,10 @@ make gcp-down        # delete everything (stops all charges)
 ```sh
 export ANTHROPIC_API_KEY=...       # your shell only; make puts it in a Secret via stdin
 make gcp-deploy                    # hub with reviewer + triage (TRIAGE_AUTO=true for auto triage)
+                                   # IMAGES=ghcr: use CI-built images instead of building here
 demo/acme-shop/build.sh            # demo images, once
 make gcp-acme-shop STAGE=deploy    # then STAGE=learn, protect, attack (one at a time)
+make gcp-boutique                  # Online Boutique: 11 normal services (false-positive test)
 make gcp-triage-check              # AI triage of catalog, invoices, orders: expected attack, high/critical
 make gcp-dashboard                 # Attacks → AI triage, Policies → AI review
 ```

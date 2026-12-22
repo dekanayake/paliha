@@ -33,6 +33,10 @@ inside an allowed interpreter. See the `limits` section of the knowledge base.
 
 ## Try it
 
+Testing options, safe access and what to test: [docs/testing.md](docs/testing.md).
+Using an AI coding agent? [SKILL.md](SKILL.md) tells it how to check your
+nodes and install Paliha on any cluster.
+
 **Local (kind):** a kind cluster named `shield-test` on a Linux host or VM
 whose kernel has the BPF LSM, then:
 
@@ -43,10 +47,25 @@ make acme-shop                # end-to-end: deploy, learn, protect, attack, reme
 make dashboard                # http://localhost:8080
 ```
 
-**GCP (2 small VMs, about $2 a day):** [deploy/terraform/gcp](deploy/terraform/gcp/README.md)
+**GCP (2 VMs, about $3.70 a day; stop them between tests):** [deploy/terraform/gcp](deploy/terraform/gcp/README.md)
 
 ```sh
-make gcp-up gcp-deploy        # Terraform: 2 × e2-medium with k3s and the BPF LSM
+make gcp-up gcp-deploy        # Terraform: 2 × e2-standard-2 with k3s and the BPF LSM
+make gcp-boutique             # Online Boutique (11 services) next to the ACME shop
+```
+
+## Build and deploy
+
+GitHub Actions (`.github/workflows/build.yml`) only **builds**: tests, lint,
+multi-arch images, and the demo images. On a push to `main` it publishes
+`ghcr.io/dekanayake/shield-agent` and `shield-hub` (tags `main`, `sha-<commit>`).
+Nothing is deployed from CI. Deploy from your laptop:
+
+```sh
+deploy/scripts/deploy.sh --target gcp                  # build here, copy to the nodes over SSH
+deploy/scripts/deploy.sh --target gcp --images ghcr    # use CI's images (tag main)
+deploy/scripts/deploy.sh --target context --context my-cluster --images ghcr   # any cluster
+deploy/scripts/deploy.sh --target kind                 # local kind cluster
 ```
 
 ## Layout
@@ -55,7 +74,7 @@ make gcp-up gcp-deploy        # Terraform: 2 × e2-medium with k3s and the BPF L
 |---|---|
 | `agent/` | Node agent (Go + eBPF C in `agent/bpf/`) |
 | `hub/` | Hub: analysis, CRDs, API, dashboard, AI review/triage |
-| `deploy/` | Helm charts, Kyverno policy, Terraform for a GCP test cluster |
+| `deploy/` | Helm charts, Kyverno policy, Terraform for a GCP test cluster, deploy script |
 | `demo/acme-shop/` | Six-service demo shop with four vulnerable components |
 | `poc/` | Earlier research: CVE analysis, test cases and harness |
 | `docs/` | Design, plan, pilot runbook, AI review and triage |

@@ -9,7 +9,7 @@ REGISTRY  ?=
 TAG       ?= dev
 PLATFORMS ?= linux/amd64,linux/arm64
 
-.PHONY: test images images-arm64 images-multiarch load deploy verify dashboard trivy demo gcp-up gcp-kubeconfig gcp-deploy gcp-down gcp-acme-shop gcp-triage-check gcp-dashboard
+.PHONY: test images images-arm64 images-multiarch load deploy verify dashboard trivy demo gcp-up gcp-kubeconfig gcp-deploy gcp-down gcp-acme-shop gcp-triage-check gcp-dashboard gcp-boutique boutique
 
 test:              ## unit tests (any OS)
 	cd agent && go test ./internal/podmap/... ./internal/policy/... ./internal/recorder/... ./internal/metrics/... ./internal/funcprobe/... ./internal/loadprobe/... ./internal/enforce/...
@@ -38,7 +38,7 @@ trivy:             ## Trivy Operator, scanning only the demo namespaces
 	helm repo add aqua https://aquasecurity.github.io/helm-charts/ >/dev/null 2>&1 || true
 	$(HELM) upgrade --install trivy-operator aqua/trivy-operator --version 0.38.1 \
 	  -n trivy-system --create-namespace \
-	  --set targetNamespaces='demo-struts\,demo-shellshock\,demo-pyyaml\,demo-zlib\,acme-shop' \
+	  --set targetNamespaces='demo-struts\,demo-shellshock\,demo-pyyaml\,demo-zlib\,acme-shop\,boutique' \
 	  --set operator.scanJobsConcurrentLimit=1 \
 	  --set operator.configAuditScannerEnabled=false --set operator.rbacAssessmentScannerEnabled=false \
 	  --set operator.infraAssessmentScannerEnabled=false --set operator.clusterComplianceEnabled=false \
@@ -109,27 +109,36 @@ gcp-kubeconfig:    ## refresh ~/.kube/shield-gcp.yaml (after a VM stop/start)
 
 # AI reviewer + triage: on when ANTHROPIC_API_KEY is set in your shell; the
 # key goes into a Secret through stdin (never on a command line).
-GCP_AI = $(if $(ANTHROPIC_API_KEY),--set reviewer.enabled=true --set triage.auto=$(TRIAGE_AUTO),)
 TRIAGE_AUTO ?= false
 GCP_ENV := KUBECONFIG=$(HOME)/.kube/config:$(GCP_KC) KUBE_CONTEXT=$(GCP_CTX)
 
-gcp-deploy: images ## CRDs, hub and agents on the GCP cluster (images copied over SSH); AI on if ANTHROPIC_API_KEY is set
-	deploy/terraform/gcp/load-images.sh shield-agent:dev shield-hub:dev
-	kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) apply --server-side -f deploy/helm/shield-hub/crds/
-	kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) create namespace $(NAMESPACE) --dry-run=client -o yaml | kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) apply -f -
-	@if [ -n "$$ANTHROPIC_API_KEY" ]; then \
-	  printf '%s' "$$ANTHROPIC_API_KEY" | kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) -n $(NAMESPACE) create secret generic shield-hub-anthropic \
-	    --from-file=apiKey=/dev/stdin --dry-run=client -o yaml | kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) apply -f - >/dev/null; \
-	  echo ">> AI reviewer and triage enabled (auto triage: $(TRIAGE_AUTO))"; \
-	else echo ">> ANTHROPIC_API_KEY not set: AI reviewer and triage stay off"; fi
-	helm --kubeconfig $(GCP_KC) --kube-context $(GCP_CTX) upgrade --install shield-hub deploy/helm/shield-hub -n $(NAMESPACE) --create-namespace $(GCP_AI)
-	helm --kubeconfig $(GCP_KC) --kube-context $(GCP_CTX) upgrade --install shield-agent deploy/helm/shield-agent -n $(NAMESPACE) -f deploy/helm/shield-agent/values-k3s.yaml
-	kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) -n $(NAMESPACE) rollout restart deploy/shield-hub ds/shield-agent
-	kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) -n $(NAMESPACE) rollout status deploy/shield-hub --timeout=180s
-	kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX) -n $(NAMESPACE) rollout status ds/shield-agent --timeout=180s
+# IMAGES=local builds here and copies over SSH; IMAGES=ghcr uses CI's images
+# (GHCR_TAG=main or sha-<commit>). Same as deploy/scripts/deploy.sh --target gcp.
+IMAGES   ?= local
+GHCR_TAG ?= main
+gcp-deploy:        ## hub + agents on the GCP cluster (IMAGES=local|ghcr); AI on if ANTHROPIC_API_KEY is set
+	TRIAGE_AUTO=$(TRIAGE_AUTO) NAMESPACE=$(NAMESPACE) deploy/scripts/deploy.sh --target gcp --images $(IMAGES) --tag $(GHCR_TAG)
 
 gcp-acme-shop:     ## ACME shop demo on GCP: deploy, learn, protect, attack, remediate, verify (build images first: demo/acme-shop/build.sh)
 	$(GCP_ENV) LOAD_IMAGES=deploy/terraform/gcp/load-images.sh demo/acme-shop/run.sh $(or $(STAGE),all)
+
+# Online Boutique (Google's 11-service demo, normal behaviour): tests profile
+# learning across many languages and the false-positive rate in block mode.
+BOUTIQUE_VERSION ?= v0.10.7
+BOUTIQUE_URL := https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/$(BOUTIQUE_VERSION)/release/kubernetes-manifests.yaml
+define deploy_boutique
+	$(1) create namespace boutique --dry-run=client -o yaml | $(1) apply -f -
+	$(1) -n boutique apply -f $(BOUTIQUE_URL)
+	$(1) -n boutique delete service frontend-external --ignore-not-found  # no public LoadBalancer; use port-forward
+	$(1) -n boutique wait --for=condition=available deploy --all --timeout=600s
+	@echo ">> Online Boutique running: $(1) -n boutique port-forward svc/frontend 8081:80  ->  http://localhost:8081"
+endef
+
+boutique:          ## Online Boutique (11 services, built-in load generator) in namespace boutique, local cluster
+	$(call deploy_boutique,$(KUBECTL))
+
+gcp-boutique:      ## Online Boutique on the GCP cluster
+	$(call deploy_boutique,kubectl --kubeconfig $(GCP_KC) --context $(GCP_CTX))
 
 gcp-triage-check:  ## after `make gcp-acme-shop STAGE=attack`: AI triage of catalog, invoices, orders vs. what happened
 	$(GCP_ENV) demo/acme-shop/triage-check.sh
@@ -139,3 +148,6 @@ gcp-dashboard:     ## dashboard of the GCP cluster on http://localhost:8080
 
 gcp-down:          ## DELETE the GCP VMs, disks and network (stops all charges)
 	$(GCP_TF) destroy
+
+# Personal, git-ignored make targets (local/*.mk), if any.
+-include $(wildcard local/*.mk)

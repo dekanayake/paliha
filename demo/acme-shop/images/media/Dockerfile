@@ -6,7 +6,7 @@ ARG ZLIB=1.2.11
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev curl make \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-RUN curl -sL https://zlib.net/fossils/zlib-${ZLIB}.tar.gz -o zlib.tgz && tar xzf zlib.tgz
+RUN curl -fsSL https://github.com/madler/zlib/archive/refs/tags/v${ZLIB}.tar.gz -o zlib.tgz && tar xzf zlib.tgz
 RUN cd zlib-${ZLIB} && CFLAGS="-fPIC -O0 -fno-stack-protector" ./configure --static && make libz.a
 COPY zvuln.c /src/zvuln.c
 RUN mkdir -p /app && gcc -O0 -fno-stack-protector -shared -fPIC -o /app/zvuln.so /src/zvuln.c \

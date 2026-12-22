@@ -293,6 +293,9 @@ func main() {
 		now := time.Now().UTC()
 		info := resolver.Lookup(ev.CgroupID, ev.CgroupName, ev.CgroupParent)
 		agg.Add(info, "exec", ev.Filename, now)
+		if ev.File != "" {
+			agg.Add(info, "execFile", enforce.ExecFile(ev.Filename, ev.File), now)
+		}
 		metrics.Default.Inc("shield_agent_events_total", "First-time observations reported by the kernel, by kind.", "kind", "exec")
 		rec.AddEvent(info.PodUID, recorder.Event{Time: now, Kind: "exec", Detail: ev.Comm + " " + ev.Filename, PID: ev.PID})
 		if !*logExec || (*podsOnly && info.PodUID == "") {

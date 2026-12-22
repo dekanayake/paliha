@@ -109,6 +109,9 @@ func runEnforcement(ctx context.Context, log *slog.Logger, dyn dynamic.Interface
 			for _, path := range a.Profile.Exec {
 				d.Exec[enforce.AllowKey{ProfileID: id, Hash: enforce.HashPath(path)}] = true
 			}
+			for _, pair := range a.Profile.ExecFile {
+				enforce.AddExecFile(d.ExecFile, id, pair)
+			}
 			for _, path := range a.Profile.Decoys {
 				d.Decoys[enforce.AllowKey{ProfileID: id, Hash: enforce.HashPath(path)}] = true
 			}
@@ -120,12 +123,8 @@ func runEnforcement(ctx context.Context, log *slog.Logger, dyn dynamic.Interface
 					d.Connect[enforce.AllowKey{ProfileID: id, Hash: h}] = true
 				}
 			}
-			var start int64
-			if a.Pod.Status.StartTime != nil {
-				start = a.Pod.Status.StartTime.Unix()
-			}
-			for _, cg := range resolver.CgroupsOf(string(a.Pod.UID)) {
-				d.Cgroups[cg] = enforce.Policy{ProfileID: id, Mode: enforce.ModeName(a.Mode), StartSec: start, Decoys: len(a.Profile.Decoys) > 0}
+			for cg, ctr := range resolver.ContainersByCgroup(string(a.Pod.UID)) {
+				d.Cgroups[cg] = enforce.Policy{ProfileID: id, Mode: enforce.ModeName(a.Mode), StartSec: policy.StartSec(a.Pod, ctr), Decoys: len(a.Profile.Decoys) > 0}
 			}
 		}
 		freeze := map[string]bool{}

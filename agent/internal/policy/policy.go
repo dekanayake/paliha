@@ -5,7 +5,9 @@ package policy
 import (
 	"encoding/json"
 	"hash/fnv"
+	"math"
 	"sort"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -25,6 +27,7 @@ type Profile struct {
 	Canary      bool   // block only the first pod; watch the rest
 	PodSelector map[string]string
 	Exec        []string
+	ExecFile    []string // "name -> file": the only files a name may start
 	Connect     []string // "ip:port"
 	Write       []string // directories, ending in "/"
 	Capture     bool     // attack recorder: capture inbound requests
@@ -50,11 +53,12 @@ func Parse(u *unstructured.Unstructured) (Profile, bool) {
 			PodSelector struct {
 				MatchLabels map[string]string `json:"matchLabels"`
 			} `json:"podSelector"`
-			Exec    []string `json:"exec"`
-			Connect []string `json:"connect"`
-			Write   []string `json:"write"`
-			Capture bool     `json:"capture"`
-			Decoys  []string `json:"decoys"`
+			Exec     []string `json:"exec"`
+			ExecFile []string `json:"execFile"`
+			Connect  []string `json:"connect"`
+			Write    []string `json:"write"`
+			Capture  bool     `json:"capture"`
+			Decoys   []string `json:"decoys"`
 		} `json:"spec"`
 	}
 	raw, err := json.Marshal(u.Object)
@@ -67,7 +71,7 @@ func Parse(u *unstructured.Unstructured) (Profile, bool) {
 	return Profile{
 		Namespace: u.GetNamespace(), Name: u.GetName(), ID: ID(u.GetNamespace(), u.GetName()),
 		Mode: body.Spec.Mode, Canary: body.Spec.Canary,
-		PodSelector: body.Spec.PodSelector.MatchLabels, Exec: body.Spec.Exec,
+		PodSelector: body.Spec.PodSelector.MatchLabels, Exec: body.Spec.Exec, ExecFile: body.Spec.ExecFile,
 		Connect: body.Spec.Connect, Write: body.Spec.Write, Capture: body.Spec.Capture,
 		Decoys: body.Spec.Decoys,
 	}, true
@@ -92,6 +96,28 @@ func Quarantined(p *corev1.Pod) (quarantined, freeze bool) {
 		return false, false
 	}
 	return true, p.Annotations[FreezeAnnotation] == "true"
+}
+
+// StartSec returns the time after which a changed program file counts as new
+// in a container: when that container started. The pod's own start is too
+// early: the kubelet sets it before it pulls the image, and unpacking gives
+// every image file a fresh change time.
+//
+// Until the pod status shows the container running (or for the pod's own
+// cgroup, containerID ""), nothing counts as new. The exec allowlist applies
+// all along, and the agent re-applies policy on every pod status change.
+func StartSec(p *corev1.Pod, containerID string) int64 {
+	if containerID == "" {
+		return math.MaxInt64
+	}
+	for _, list := range [][]corev1.ContainerStatus{p.Status.InitContainerStatuses, p.Status.ContainerStatuses, p.Status.EphemeralContainerStatuses} {
+		for _, cs := range list {
+			if strings.HasSuffix(cs.ContainerID, containerID) && cs.State.Running != nil && !cs.State.Running.StartedAt.IsZero() {
+				return cs.State.Running.StartedAt.Unix()
+			}
+		}
+	}
+	return math.MaxInt64
 }
 
 // Assign matches profiles to running pods. With Canary set and mode block,

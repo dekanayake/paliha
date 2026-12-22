@@ -27,6 +27,7 @@ func TestTag(t *testing.T) {
 		{"denied", "exec", "/usr/bin/curl", "exec-downloader", ""},
 		{"denied", "exec", "/tmp/x", "exec-from-temp", ""},
 		{"denied", "exec", "/opt/app/bin/server", "exec-unexpected", ""},
+		{"denied", "execFile", "/opt/tool -> /usr/bin/id", "exec-swapped-file", ""},
 		{"denied", "new-executable", "/app/run", "new-executable", ""},
 		{"decoy-opened", "decoy", "/root/.aws/credentials", "decoy-opened", ""},
 		{"denied", "connect", "169.254.169.254:80", "connect-metadata", "connect-public"},
