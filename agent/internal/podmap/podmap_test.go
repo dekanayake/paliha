@@ -113,3 +113,23 @@ func TestContainerAlive(t *testing.T) {
 		t.Fatal("removed cgroup reported alive")
 	}
 }
+
+func TestContainersByCgroup(t *testing.T) {
+	root := t.TempDir()
+	podDir := filepath.Join(root, "kubepods", "pod"+uid)
+	ctrDir := filepath.Join(podDir, cid)
+	sub := filepath.Join(ctrDir, "init.scope", "worker")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := New(root)
+	if err := r.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	got := r.ContainersByCgroup(uid)
+	for dir, want := range map[string]string{podDir: "", ctrDir: cid, filepath.Dir(sub): cid, sub: cid} {
+		if id, ok := got[inode(t, dir)]; !ok || id != want {
+			t.Errorf("%s: container %q (found %v), want %q", dir, id, ok, want)
+		}
+	}
+}

@@ -1,7 +1,9 @@
 package policy
 
 import (
+	"math"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -59,5 +61,35 @@ func TestAssignSkipsQuarantined(t *testing.T) {
 func TestIDNeverZero(t *testing.T) {
 	if ID("shop", "web") == 0 {
 		t.Fatal("zero ID")
+	}
+}
+
+// Seen on a node pulling the image for the first time: the pod started at :51,
+// the image was unpacked at :58, the container started at :59. The image's
+// programs must not count as new; a file dropped later must.
+func TestStartSecSlowImagePull(t *testing.T) {
+	const cid = "1111111111111111111111111111111111111111111111111111111111111111"
+	podStart := time.Date(2026, 12, 22, 18, 56, 51, 0, time.UTC)
+	unpacked, started, dropped := podStart.Add(7*time.Second), podStart.Add(8*time.Second), podStart.Add(time.Minute)
+
+	p := pod("shop", "invoices", nil)
+	p.Status.StartTime = &metav1.Time{Time: podStart}
+	p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://" + cid,
+		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Time{Time: started}}}}}
+
+	got := StartSec(p, cid)
+	if unpacked.Unix() > got {
+		t.Error("a program from the image counts as new")
+	}
+	if dropped.Unix() <= got {
+		t.Error("a program dropped after the start does not count as new")
+	}
+
+	if StartSec(p, "") != math.MaxInt64 {
+		t.Error("the pod cgroup must not use a start time")
+	}
+	p.Status.ContainerStatuses[0].State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{}}
+	if StartSec(p, cid) != math.MaxInt64 {
+		t.Error("a container not reported running yet must not use a start time")
 	}
 }

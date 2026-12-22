@@ -4,7 +4,7 @@
 // BehaviorProfile allows:
 //
 //   exec     programs, by path as executed            lsm/bprm_check_security
-//   newfile  never a program file created after the pod started (not in the
+//   newfile  never a program file changed after the container started (not in the
 //            image): catches a copied tool under an allowed name
 //   connect  IPv4/IPv6 destinations, by address:port  lsm/socket_connect
 //   write    files opened for writing, by directory   lsm.s/file_open
@@ -45,7 +45,7 @@ enum kind { V_EXEC = 1, V_CONNECT = 2, V_WRITE = 3, V_NEWFILE = 4, V_DECOY = 5 }
 struct policy {
 	__u32 profile_id;
 	__u32 mode;
-	__s64 start_sec; /* pod start; program files changed later are new */
+	__s64 start_sec; /* container start; program files changed later are new */
 	__u32 flags;     /* POLICY_* */
 	__u32 pad;
 };
@@ -268,9 +268,11 @@ int BPF_PROG(enforce_connect, struct socket *sock, struct sockaddr *address, int
 		struct sockaddr_in6 *in6 = (struct sockaddr_in6 *)address;
 		bpf_probe_read_kernel(v->addr, 16, &in6->sin6_addr);
 		v->port = bpf_ntohs(BPF_CORE_READ(in6, sin6_port));
-		/* ::1 */
+		/* ::1, or IPv4 loopback on an IPv6 socket (::ffff:127.0.0.0/104),
+		 * which Java uses by default */
 		__u64 *w = (__u64 *)v->addr;
-		if (w[0] == 0 && w[1] == 0x0100000000000000ULL)
+		if (w[0] == 0 && (w[1] == 0x0100000000000000ULL ||
+				  (w[1] & 0xffffffffffULL) == 0x7fffff0000ULL))
 			return 0;
 	}
 	/* Hash the 20-byte key {family, port, addr} as user space does. */

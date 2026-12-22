@@ -22,7 +22,7 @@ import (
 type Policy struct {
 	ProfileID uint32
 	Mode      uint32
-	StartSec  int64 // pod start; program files changed later count as new
+	StartSec  int64 // container start; program files changed later count as new
 	Decoys    bool  // the profile has decoy files: check every open
 }
 
