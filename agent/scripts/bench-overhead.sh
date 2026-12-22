@@ -22,6 +22,8 @@ PF=""; restore() { [[ -n "$PF" ]] && kill "$PF" 2>/dev/null
   kubectl delete ns "$NS" --wait=false >/dev/null 2>&1; }
 trap restore EXIT
 
+# A namespace left over from the last run must be gone first.
+kubectl wait --for=delete "ns/$NS" --timeout=120s >/dev/null 2>&1
 kubectl create ns "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 cat <<YAML | kubectl -n "$NS" apply -f - >/dev/null
 apiVersion: apps/v1
@@ -82,7 +84,10 @@ OFF=$(run); echo "   $OFF"
 echo ">> learn: agent back"
 kubectl -n shield-system patch ds shield-agent --type=json -p '[{"op":"remove","path":"/spec/template/spec/nodeSelector"}]' >/dev/null
 kubectl -n shield-system rollout status ds/shield-agent --timeout=120s >/dev/null; sleep 5
-AGENT=$(kubectl -n shield-system get pod -l app.kubernetes.io/name=shield-agent -o jsonpath='{.items[0].metadata.name}')
+# The agent on the bench pod's own node: the others see none of its work.
+NODE=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.spec.nodeName}')
+AGENT=$(kubectl -n shield-system get pod -l app.kubernetes.io/name=shield-agent \
+  --field-selector "spec.nodeName=$NODE" -o jsonpath='{.items[0].metadata.name}')
 kubectl -n shield-system port-forward "pod/$AGENT" "$HP:9090" >/dev/null 2>&1 & PF=$!; sleep 3
 for _ in $(seq 1 20); do kubectl -n "$NS" get behaviorprofile deployment-bench >/dev/null 2>&1 && break; sleep 2; done
 mode learn
