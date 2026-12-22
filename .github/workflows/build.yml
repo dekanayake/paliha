@@ -42,6 +42,15 @@ jobs:
       - name: go vet (hub)
         working-directory: hub
         run: go vet ./...
+      # The agent's Go bindings are generated from the eBPF C and not committed;
+      # its Linux-only files do not compile without them.
+      - name: generate eBPF bindings, go vet (agent)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm libbpf-dev
+          cd agent
+          go generate ./...
+          go vet ./...
       - name: unit tests (agent + hub)
         run: make test
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
