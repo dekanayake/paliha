@@ -54,6 +54,7 @@ type View struct {
 	// AutoQuarantine: quarantine a pod as soon as it opens a decoy.
 	AutoQuarantine bool     `json:"autoQuarantine"`
 	Exec           []string `json:"exec"`
+	ExecFile       []string `json:"execFile"` // "name -> file": the only files a name may start
 	Connect        []string `json:"connect"`
 	Write          []string `json:"write"`
 	Excluded       []string `json:"excluded"` // "<kind>:<value>", never learned
@@ -107,6 +108,7 @@ type spec struct {
 	Decoys   []string `json:"decoys"`
 	AutoQ    bool     `json:"autoQuarantine"`
 	Exec     []string `json:"exec"`
+	ExecFile []string `json:"execFile"`
 	Connect  []string `json:"connect"`
 	Write    []string `json:"write"`
 	Excluded []string `json:"excluded"`
@@ -190,7 +192,7 @@ func (m *Manager) Reconcile(ctx context.Context, now time.Time) error {
 	}
 	seen := map[item]map[string]when{}
 	for _, o := range m.Store.Observations() {
-		if o.Kind != "exec" && o.Kind != "connect" && o.Kind != "write" {
+		if !slices.Contains(kinds, o.Kind) {
 			continue
 		}
 		k := item{m.Cluster.ParseOwner(o.Namespace, o.Owner, o.Pod), o.Kind}
@@ -235,6 +237,7 @@ func (m *Manager) Reconcile(ctx context.Context, now time.Time) error {
 				"mode":        "learn",
 				"podSelector": map[string]any{"matchLabels": toAny(sel)},
 				"exec":        []any{},
+				"execFile":    []any{},
 				"connect":     []any{},
 				"write":       []any{},
 				"learning":    map[string]any{"since": ts, "updated": ts, "programs": int64(0)},
@@ -253,10 +256,12 @@ func (m *Manager) Reconcile(ctx context.Context, now time.Time) error {
 		s := readSpec(u)
 		if s.Mode == "learn" {
 			ex := since(w, "exec", s.Learning.Since, s.Excluded)
+			ef := since(w, "execFile", s.Learning.Since, s.Excluded)
 			co := since(w, "connect", s.Learning.Since, s.Excluded)
 			wr := since(w, "write", s.Learning.Since, s.Excluded)
-			if !slices.Equal(ex, s.Exec) || !slices.Equal(co, s.Connect) || !slices.Equal(wr, s.Write) {
+			if !slices.Equal(ex, s.Exec) || !slices.Equal(ef, s.ExecFile) || !slices.Equal(co, s.Connect) || !slices.Equal(wr, s.Write) {
 				_ = unstructured.SetNestedStringSlice(u.Object, ex, "spec", "exec")
+				_ = unstructured.SetNestedStringSlice(u.Object, ef, "spec", "execFile")
 				_ = unstructured.SetNestedStringSlice(u.Object, co, "spec", "connect")
 				_ = unstructured.SetNestedStringSlice(u.Object, wr, "spec", "write")
 				_ = unstructured.SetNestedField(u.Object, ts, "spec", "learning", "updated")
@@ -264,7 +269,7 @@ func (m *Manager) Reconcile(ctx context.Context, now time.Time) error {
 				if _, err := res.Namespace(w.Namespace).Update(ctx, u, metav1.UpdateOptions{}); err != nil {
 					errs = append(errs, fmt.Sprintf("update %s: %v", w, err))
 				} else {
-					s.Exec, s.Connect, s.Write, s.Learning.Updated = ex, co, wr, ts
+					s.Exec, s.ExecFile, s.Connect, s.Write, s.Learning.Updated = ex, ef, co, wr, ts
 				}
 			}
 		}
@@ -273,8 +278,11 @@ func (m *Manager) Reconcile(ctx context.Context, now time.Time) error {
 			from = s.Approval.At
 		}
 		var drift []string
-		for kind, allowed := range map[string][]string{"exec": s.Exec, "connect": s.Connect, "write": s.Write} {
+		for kind, allowed := range map[string][]string{"exec": s.Exec, "execFile": s.ExecFile, "connect": s.Connect, "write": s.Write} {
 			for _, v := range since(w, kind, from, nil) {
+				if kind == "execFile" && !boundName(s.ExecFile, v) {
+					continue // the name alone decides, and shows up as exec
+				}
 				if !slices.Contains(allowed, v) {
 					drift = append(drift, kind+":"+v)
 				}
@@ -284,7 +292,7 @@ func (m *Manager) Reconcile(ctx context.Context, now time.Time) error {
 		views = append(views, View{
 			Namespace: u.GetNamespace(), Name: u.GetName(), Workload: w, Mode: s.Mode, Canary: s.Canary, Capture: s.Capture,
 			Decoys: nonNil(s.Decoys), AutoQuarantine: s.AutoQ,
-			Exec: nonNil(s.Exec), Connect: nonNil(s.Connect), Write: nonNil(s.Write), Excluded: nonNil(s.Excluded),
+			Exec: nonNil(s.Exec), ExecFile: nonNil(s.ExecFile), Connect: nonNil(s.Connect), Write: nonNil(s.Write), Excluded: nonNil(s.Excluded),
 			Since: s.Learning.Since, Updated: s.Learning.Updated, Approved: s.Approval.At,
 			Drift: nonNil(drift),
 		})
@@ -403,10 +411,10 @@ func (m *Manager) KillSwitch(ctx context.Context, now time.Time) (int, error) {
 
 // Exclude removes an entry from a profile and keeps it from being learned
 // again: for something seen during learning that should never be allowed,
-// such as an attack. kind is exec, connect or write.
+// such as an attack. kind is one of kinds.
 func (m *Manager) Exclude(ctx context.Context, ns, name, kind, value string) error {
-	if kind != "exec" && kind != "connect" && kind != "write" {
-		return fmt.Errorf("kind must be exec, connect or write")
+	if !slices.Contains(kinds, kind) {
+		return fmt.Errorf("kind must be one of %v", kinds)
 	}
 	res := m.Dyn.Resource(GVR).Namespace(ns)
 	u, err := res.Get(ctx, name, metav1.GetOptions{})
@@ -427,10 +435,10 @@ func (m *Manager) Exclude(ctx context.Context, ns, name, kind, value string) err
 
 // Allow adds an entry to a profile that is no longer learning, e.g. normal
 // behaviour that shows up as drift, and takes it off the excluded list.
-// kind is exec, connect or write.
+// kind is one of kinds.
 func (m *Manager) Allow(ctx context.Context, ns, name, kind, value string) error {
-	if kind != "exec" && kind != "connect" && kind != "write" {
-		return fmt.Errorf("kind must be exec, connect or write")
+	if !slices.Contains(kinds, kind) {
+		return fmt.Errorf("kind must be one of %v", kinds)
 	}
 	if value == "" {
 		return fmt.Errorf("value is required")
@@ -454,6 +462,17 @@ func (m *Manager) Allow(ctx context.Context, ns, name, kind, value string) error
 	_ = unstructured.SetNestedStringSlice(u.Object, ex, "spec", "excluded")
 	_, err = res.Update(ctx, u, metav1.UpdateOptions{})
 	return err
+}
+
+// kinds are the rule kinds; each is also the name of its list in the spec.
+var kinds = []string{"exec", "execFile", "connect", "write"}
+
+// boundName reports whether the program name in pair ("name -> file") has
+// files in the list. Names without any (learned by an older agent, or added
+// by hand) may start whatever file they lead to.
+func boundName(list []string, pair string) bool {
+	name, _, _ := strings.Cut(pair, " -> ")
+	return slices.ContainsFunc(list, func(s string) bool { return strings.HasPrefix(s, name+" -> ") })
 }
 
 func objName(w cluster.Workload) string { return strings.ToLower(w.Kind + "-" + w.Name) }

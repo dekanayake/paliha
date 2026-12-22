@@ -109,6 +109,9 @@ func runEnforcement(ctx context.Context, log *slog.Logger, dyn dynamic.Interface
 			for _, path := range a.Profile.Exec {
 				d.Exec[enforce.AllowKey{ProfileID: id, Hash: enforce.HashPath(path)}] = true
 			}
+			for _, pair := range a.Profile.ExecFile {
+				enforce.AddExecFile(d.ExecFile, id, pair)
+			}
 			for _, path := range a.Profile.Decoys {
 				d.Decoys[enforce.AllowKey{ProfileID: id, Hash: enforce.HashPath(path)}] = true
 			}

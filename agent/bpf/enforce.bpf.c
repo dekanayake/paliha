@@ -4,6 +4,9 @@
 // BehaviorProfile allows:
 //
 //   exec     programs, by path as executed            lsm/bprm_check_security
+//   execfile a name that has learned files may only start one of them, so a
+//            swapped symlink, a relative name or /proc/self/fd/N cannot
+//            start another program under an allowed name
 //   newfile  never a program file changed after the container started (not in the
 //            image): catches a copied tool under an allowed name
 //   connect  IPv4/IPv6 destinations, by address:port  lsm/socket_connect
@@ -39,7 +42,7 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #define COMM_LEN 16
 
 enum mode { MODE_OFF = 0, MODE_LEARN = 1, MODE_WATCH = 2, MODE_BLOCK = 3 };
-enum kind { V_EXEC = 1, V_CONNECT = 2, V_WRITE = 3, V_NEWFILE = 4, V_DECOY = 5 };
+enum kind { V_EXEC = 1, V_CONNECT = 2, V_WRITE = 3, V_NEWFILE = 4, V_DECOY = 5, V_EXECFILE = 6 };
 
 #define POLICY_DECOYS 1 /* policy.flags: the profile has decoy files */
 
@@ -69,6 +72,7 @@ struct violation {
 	__u8 addr[16];
 	__u8 comm[COMM_LEN];
 	__u8 path[PATH_LEN];
+	__u8 file[PATH_LEN]; /* V_EXECFILE: the file path led to */
 	__u8 cgroup_name[CG_NAME_LEN];
 	__u8 cgroup_parent[CG_NAME_LEN];
 };
@@ -89,6 +93,7 @@ struct {
 	} name SEC(".maps")
 
 ALLOW_MAP(allowed_exec);
+ALLOW_MAP(allowed_exec_file); /* "name -> file", and "name -> " when name has any */
 ALLOW_MAP(allowed_connect);
 ALLOW_MAP(allowed_write);
 ALLOW_MAP(decoys);
@@ -111,10 +116,8 @@ const struct policy *unused_policy __attribute__((unused));
 const struct allow_key *unused_allow_key __attribute__((unused));
 
 /* FNV-1a 64; user space computes the same (enforce.HashBytes). */
-static __always_inline __u64 fnv1a(const __u8 *s, long n)
+static __always_inline __u64 fnv1a_add(__u64 h, const __u8 *s, long n)
 {
-	__u64 h = 0xcbf29ce484222325ULL;
-
 	for (int i = 0; i < PATH_LEN; i++) {
 		if (i >= n)
 			break;
@@ -122,6 +125,11 @@ static __always_inline __u64 fnv1a(const __u8 *s, long n)
 		h *= 0x100000001b3ULL;
 	}
 	return h;
+}
+
+static __always_inline __u64 fnv1a(const __u8 *s, long n)
+{
+	return fnv1a_add(0xcbf29ce484222325ULL, s, n);
 }
 
 /* inode change time across kernel versions. */
@@ -231,8 +239,26 @@ int BPF_PROG(enforce_exec, struct linux_binprm *bprm, int ret)
 
 	if (inode_ctime(BPF_CORE_READ(bprm, file, f_inode)) > p->start_sec)
 		return report(v, p, cg, V_NEWFILE);
-	if (!allowed(&allowed_exec, p->profile_id, fnv1a(v->path, n - 1)))
+	__u64 h = fnv1a(v->path, n - 1);
+	if (!allowed(&allowed_exec, p->profile_id, h))
 		return report(v, p, cg, V_EXEC);
+
+	/* The second call for a script has its interpreter as the file. */
+	if (BPF_CORE_READ(bprm, interp) != BPF_CORE_READ(bprm, filename))
+		return 0;
+	for (int i = 0; i < 4; i++) {
+		h ^= (__u8)" -> "[i];
+		h *= 0x100000001b3ULL;
+	}
+	if (!allowed(&allowed_exec_file, p->profile_id, h))
+		return 0; /* no file learned for this name: the name is enough */
+	n = bpf_d_path(&bprm->file->f_path, (char *)v->file, sizeof(v->file));
+	if (n <= 1) {
+		v->file[0] = 0; /* unreadable or too long: cannot be a learned file */
+		return report(v, p, cg, V_EXECFILE);
+	}
+	if (!allowed(&allowed_exec_file, p->profile_id, fnv1a_add(h, v->file, n - 1)))
+		return report(v, p, cg, V_EXECFILE);
 	return 0;
 }
 

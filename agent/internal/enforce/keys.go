@@ -48,6 +48,22 @@ func HashBytes(b []byte) uint64 {
 // HashPath hashes a program path as executed.
 func HashPath(p string) uint64 { return HashBytes([]byte(p)) }
 
+const execFileSep = " -> "
+
+// ExecFile renders a program name and the file it led to.
+func ExecFile(name, file string) string { return name + execFileSep + file }
+
+// AddExecFile allows a "name -> file" pair. The extra key for "name -> "
+// tells the kernel that name is bound to its files.
+func AddExecFile(m map[AllowKey]bool, profile uint32, pair string) {
+	name, file, ok := strings.Cut(pair, execFileSep)
+	if !ok || name == "" || file == "" {
+		return
+	}
+	m[AllowKey{ProfileID: profile, Hash: HashPath(ExecFile(name, ""))}] = true
+	m[AllowKey{ProfileID: profile, Hash: HashPath(pair)}] = true
+}
+
 // HashDir hashes a directory for write rules; it must end in "/".
 func HashDir(dir string) uint64 {
 	if !strings.HasSuffix(dir, "/") {

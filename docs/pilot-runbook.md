@@ -137,6 +137,20 @@ Enforcement fails open: if the agent stops, the kernel programs go with it.
 - At least one real or red-team attack path refused by the kernel and
   visible as a violation (and AttackRecord, where capture was on).
 
+## Program names and files
+
+A profile learns each program's name and the file it leads to (`spec.execFile`,
+e.g. `/bin/date -> /usr/bin/date`). In block mode a name may start only its
+learned files.
+
+- **Upgrading Paliha:** apply the CRDs first (`kubectl apply --server-side -f
+  deploy/helm/shield-hub/crds/`; Helm does not). Profiles learned before this
+  rule keep working but check names only. To get the stricter check, set the
+  profile to `learn`, restart its pods, let it learn, then block again.
+- **Upgrading an app image:** a versioned file name can change
+  (`python3 -> python3.11` to `python3.12`) and would be refused. Set the
+  profile to `learn` or `watch` for the rollout, then block again.
+
 ## Known limits
 
 - Memory-corruption crashes (e.g. CVE-2022-37434) are not prevented; block

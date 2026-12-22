@@ -27,6 +27,7 @@ type Profile struct {
 	Canary      bool   // block only the first pod; watch the rest
 	PodSelector map[string]string
 	Exec        []string
+	ExecFile    []string // "name -> file": the only files a name may start
 	Connect     []string // "ip:port"
 	Write       []string // directories, ending in "/"
 	Capture     bool     // attack recorder: capture inbound requests
@@ -52,11 +53,12 @@ func Parse(u *unstructured.Unstructured) (Profile, bool) {
 			PodSelector struct {
 				MatchLabels map[string]string `json:"matchLabels"`
 			} `json:"podSelector"`
-			Exec    []string `json:"exec"`
-			Connect []string `json:"connect"`
-			Write   []string `json:"write"`
-			Capture bool     `json:"capture"`
-			Decoys  []string `json:"decoys"`
+			Exec     []string `json:"exec"`
+			ExecFile []string `json:"execFile"`
+			Connect  []string `json:"connect"`
+			Write    []string `json:"write"`
+			Capture  bool     `json:"capture"`
+			Decoys   []string `json:"decoys"`
 		} `json:"spec"`
 	}
 	raw, err := json.Marshal(u.Object)
@@ -69,7 +71,7 @@ func Parse(u *unstructured.Unstructured) (Profile, bool) {
 	return Profile{
 		Namespace: u.GetNamespace(), Name: u.GetName(), ID: ID(u.GetNamespace(), u.GetName()),
 		Mode: body.Spec.Mode, Canary: body.Spec.Canary,
-		PodSelector: body.Spec.PodSelector.MatchLabels, Exec: body.Spec.Exec,
+		PodSelector: body.Spec.PodSelector.MatchLabels, Exec: body.Spec.Exec, ExecFile: body.Spec.ExecFile,
 		Connect: body.Spec.Connect, Write: body.Spec.Write, Capture: body.Spec.Capture,
 		Decoys: body.Spec.Decoys,
 	}, true

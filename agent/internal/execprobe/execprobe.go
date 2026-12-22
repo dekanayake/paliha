@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
@@ -23,7 +24,8 @@ type Event struct {
 	PPID     uint32
 	UID      uint32
 	Comm     string
-	Filename string
+	Filename string // as executed
+	File     string // the file it led to; "" if unknown
 	// Cgroup v2 directory name of the task and of its parent, read in the
 	// kernel at exec time.
 	CgroupName   string
@@ -33,7 +35,7 @@ type Event struct {
 // Probe owns the loaded program, its attachment and the ring buffer reader.
 type Probe struct {
 	objs   ExecObjects
-	link   link.Link
+	links  []link.Link
 	reader *ringbuf.Reader
 }
 
@@ -47,12 +49,14 @@ func Open() (*Probe, error) {
 	if err := LoadExecObjects(&p.objs, nil); err != nil {
 		return nil, fmt.Errorf("load bpf objects: %w", err)
 	}
-	l, err := link.AttachTracing(link.TracingOptions{Program: p.objs.HandleExec})
-	if err != nil {
-		p.objs.Close()
-		return nil, fmt.Errorf("attach tp_btf/sched_process_exec: %w", err)
+	for _, prog := range []*ebpf.Program{p.objs.OnExecOpen, p.objs.OnExecStart, p.objs.HandleExec} {
+		l, err := link.AttachTracing(link.TracingOptions{Program: prog})
+		if err != nil {
+			p.Close()
+			return nil, fmt.Errorf("attach %v: %w", prog, err)
+		}
+		p.links = append(p.links, l)
 	}
-	p.link = l
 	rd, err := ringbuf.NewReader(p.objs.Events)
 	if err != nil {
 		p.Close()
@@ -82,6 +86,7 @@ func (p *Probe) Read() (Event, error) {
 		UID:      raw.Uid,
 		Comm:     cString(raw.Comm[:]),
 		Filename: cString(raw.Filename[:]),
+		File:     cString(raw.File[:]),
 
 		CgroupName:   cString(raw.CgroupName[:]),
 		CgroupParent: cString(raw.CgroupParent[:]),
@@ -94,8 +99,8 @@ func (p *Probe) Close() error {
 	if p.reader != nil {
 		errs = append(errs, p.reader.Close())
 	}
-	if p.link != nil {
-		errs = append(errs, p.link.Close())
+	for _, l := range p.links {
+		errs = append(errs, l.Close())
 	}
 	errs = append(errs, p.objs.Close())
 	return errors.Join(errs...)

@@ -39,7 +39,7 @@ const (
 // Event is one kind of violation, aggregated over the window.
 type Event struct {
 	Action       string    `json:"action"` // denied, would-deny, decoy-opened
-	Kind         string    `json:"kind"`   // exec, connect, write, new-executable, decoy
+	Kind         string    `json:"kind"`   // exec, execFile, connect, write, new-executable, decoy
 	Path         string    `json:"path"`
 	Comm         string    `json:"by"` // the process that did it
 	Count        int       `json:"count"`

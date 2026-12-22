@@ -27,3 +27,21 @@ func TestHashDirSlash(t *testing.T) {
 		t.Fatal("trailing slash changes the hash")
 	}
 }
+
+func TestAddExecFile(t *testing.T) {
+	m := map[AllowKey]bool{}
+	AddExecFile(m, 7, "/bin/date -> /usr/bin/date")
+	has := func(s string) bool { return m[AllowKey{ProfileID: 7, Hash: HashPath(s)}] }
+	if !has("/bin/date -> /usr/bin/date") || !has("/bin/date -> ") {
+		t.Fatal("pair or bound-name key missing")
+	}
+	if has("/bin/date -> /usr/bin/id") {
+		t.Fatal("another file is allowed")
+	}
+	for _, bad := range []string{"", "/bin/date", "/bin/date -> ", " -> /bin/date"} {
+		AddExecFile(m, 7, bad)
+	}
+	if len(m) != 2 {
+		t.Fatalf("malformed pairs added keys: %d", len(m))
+	}
+}
