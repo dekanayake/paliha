@@ -57,4 +57,10 @@ func TestLearningWarning(t *testing.T) {
 	if got := learningWarning(old, t0.Add(90*day)); !strings.Contains(got, "learned for 1h0m,") {
 		t.Errorf("older profile: %q", got)
 	}
+
+	patched := spec{Mode: "block"} // mode set with kubectl: no until, no approval
+	patched.Learning.Since, patched.Learning.Updated = old.Learning.Since, t0.Add(2*time.Hour).Format(time.RFC3339)
+	if got := learningWarning(patched, t0.Add(90*day)); !strings.Contains(got, "learned for 2h0m,") {
+		t.Errorf("mode set with kubectl: %q", got)
+	}
 }

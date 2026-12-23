@@ -151,7 +151,11 @@ func learningWarning(s spec, now time.Time) string {
 	}
 	end, until := now, s.Learning.Until
 	if until == "" && s.Mode != "learn" {
-		until = s.Approval.At // profile from before learning.until existed
+		// From before learning.until existed, or the mode was changed with
+		// kubectl: then the last change to the lists is all that is known.
+		if until = s.Approval.At; until == "" {
+			until = s.Learning.Updated
+		}
 	}
 	if until != "" {
 		if end, err = time.Parse(time.RFC3339, until); err != nil {
