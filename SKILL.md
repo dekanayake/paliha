@@ -1,6 +1,6 @@
 ---
 name: paliha
-description: Install, test, operate and uninstall Paliha, an eBPF runtime shield for Kubernetes (learned behaviour profiles enforced with the BPF LSM, runtime CVE reachability, attack recorder, optional AI triage). Use when asked to install or deploy Paliha on any cluster, check whether nodes support it, run its demos or tests, turn on the AI reviewer/triage, switch profiles between learn/watch/block, troubleshoot it, or remove it.
+description: Install, test, operate and uninstall Paliha, an eBPF runtime shield for Kubernetes (learned behaviour profiles enforced with the BPF LSM, runtime CVE reachability, attack recorder, optional AI triage). Use when asked to install or deploy Paliha on any cluster, check whether nodes support it, run its demos or tests, turn on the AI reviewer/triage, switch profiles between learn/watch/block, review whether a profile is safe and complete, troubleshoot it, or remove it.
 ---
 
 # Paliha
@@ -11,13 +11,18 @@ Paliha runs one **agent** per node (a DaemonSet with eBPF programs) and one
 Repository: https://github.com/dekanayake/paliha. Testing guide for people:
 `docs/testing.md`.
 
+**More specific skill:** [skills/profile-review/SKILL.md](skills/profile-review/SKILL.md).
+Read it before you review a profile, look for gaps in learning, handle a false
+alarm, or help decide whether a workload is ready for `watch` or `block`.
+
 ## Rules (always)
 
 - **Ask before installing on a cluster that runs anything real.** Say which
   cluster (`kubectl config current-context`) you are about to change.
 - **Never switch a profile to `block` without the user's yes.** Block refuses
   every program, connection and file write the profile did not learn; it can
-  break a workload. Suggest `watch` first.
+  break a workload. Suggest `watch` first, after a
+  [profile review](skills/profile-review/SKILL.md).
 - **Never put an API key on a command line** (it lands in shell history and
   process lists). Pipe it into a Secret through stdin, as below.
 - **Never expose the demo workloads** (`demo/`, `poc/tests/cases/`): they are
@@ -153,13 +158,17 @@ Reachability needs Trivy Operator (`make trivy` shows the settings used).
 ## 5. Operate
 
 ```sh
-kubectl get bp -A                                                    # mode, programs learned
-kubectl -n <ns> patch bp <name> --type merge -p '{"spec":{"mode":"watch"}}'   # learn | watch | block
+kubectl get bp -A                                  # mode, programs learned
 kubectl get attackrecords -A
+# mode: learn | watch | block (needs the port-forward from section 4)
+curl -sf -X POST -H 'Content-Type: application/json' -d '{"mode":"watch"}' \
+  http://localhost:8080/api/v1/profiles/<ns>/<name>/mode
 ```
 
-The dashboard does the same (Policies, Attacks, Remediation tabs), with
-approvals, canary and a kill switch.
+Change modes through the hub (this call or the dashboard), not with `kubectl
+patch`: the hub checks the minimum learning time and records when learning
+ended. The dashboard (Policies, Attacks, Remediation tabs) also has approvals,
+canary and a kill switch. With SSO on, use the dashboard.
 
 ## 6. Demos (disposable clusters only)
 

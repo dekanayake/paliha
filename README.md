@@ -35,7 +35,8 @@ inside an allowed interpreter. See the `limits` section of the knowledge base.
 
 Testing options, safe access and what to test: [docs/testing.md](docs/testing.md).
 Using an AI coding agent? [SKILL.md](SKILL.md) tells it how to check your
-nodes and install Paliha on any cluster.
+nodes and install Paliha on any cluster, and links to a skill for
+[reviewing profiles](skills/profile-review/SKILL.md) before you block.
 
 **Local (kind):** a kind cluster named `shield-test` on a Linux host or VM
 whose kernel has the BPF LSM, then:
@@ -77,6 +78,7 @@ deploy/scripts/deploy.sh --target kind                 # local kind cluster
 | `deploy/` | Helm charts, Kyverno policy, Terraform for a GCP test cluster, deploy script |
 | `demo/acme-shop/` | Six-service demo shop with four vulnerable components |
 | `poc/` | Earlier research: CVE analysis, test cases and harness |
+| `skills/` | More specific skills for AI agents, linked from `SKILL.md` |
 | `docs/` | Design, plan, pilot runbook, AI review and triage |
 
 ## ⚠️ Vulnerable demos
